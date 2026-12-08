@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { RotateCcw } from 'lucide-react';
 import { ComicGlitchText } from './ui/comic-glitch-text';
+import { AudioHeadphonesButton } from './BackgroundAudio';
 
 interface TunnelEntranceGateProps {
   isOpen: boolean;
   isReady: boolean;
   onEnter: () => void;
   onReplayIntro?: () => void;
+  audioActive?: boolean;
+  onToggleAudio?: () => void;
 }
 
 export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
@@ -15,6 +18,8 @@ export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
   isReady,
   onEnter,
   onReplayIntro,
+  audioActive = false,
+  onToggleAudio,
 }) => {
   const [declined, setDeclined] = useState(false);
 
@@ -42,20 +47,47 @@ export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
             style={{ transformOrigin: 'top center' }}
             className="relative flex h-full w-full flex-col items-center justify-center bg-[#050606] px-6 text-[#DBD8CC] shadow-[0_40px_120px_rgba(0,0,0,0.95)]"
           >
-            {/* Replay Intro option neatly placed at top-right of the tunnel entrance */}
-            {onReplayIntro && (
-              <motion.button
-                type="button"
-                onClick={onReplayIntro}
-                initial={{ opacity: 0, y: -10 }}
-                animate={isReady ? { opacity: 1, y: 0 } : { opacity: 0, y: -10 }}
-                transition={{ duration: 0.55, delay: isReady ? 0.95 : 0 }}
-                className="fixed top-7 right-7 z-30 inline-flex cursor-pointer items-center gap-2 border border-[#38A88E]/45 bg-[#050606]/75 px-4 py-2 font-sans text-[11px] font-medium tracking-[0.22em] text-[#DBD8CC] uppercase transition-colors hover:border-[#41D54B] hover:bg-[#41D54B] hover:text-[#050606] sm:top-10 sm:right-10"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>REPLAY INTRO</span>
-              </motion.button>
-            )}
+            {/* Top-Left Brand Lockup: Ig 2.0 | IGNITE 2.0 */}
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={isReady ? { opacity: 1, y: 0 } : { opacity: 0, y: -10 }}
+              transition={{ duration: 0.65, delay: isReady ? 0.35 : 0 }}
+              className="pointer-events-none fixed top-5 left-5 z-30 flex items-center gap-2.5 sm:top-7 sm:left-8"
+            >
+              <img
+                src="/assets/cutouts/ignite_logo.png"
+                alt="Ig 2.0"
+                draggable={false}
+                className="h-7 w-auto drop-shadow-[0_0_16px_rgba(7,200,148,0.35)] sm:h-8"
+              />
+              <span className="h-5 w-px bg-[#DBD8CC]/35" aria-hidden="true" />
+              <span className="font-display text-sm font-bold tracking-[0.18em] text-[#DBD8CC] uppercase sm:text-base">
+                IGNITE <span className="text-[#07C894]">2.0</span>
+              </span>
+            </motion.div>
+
+            {/* Top-Right Compact Bar: Circular Headphones Audio Toggle + Small Replay Intro */}
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={isReady ? { opacity: 1, y: 0 } : { opacity: 0, y: -10 }}
+              transition={{ duration: 0.55, delay: isReady ? 0.75 : 0 }}
+              className="fixed top-5 right-5 z-30 flex items-center gap-2 sm:top-7 sm:right-8"
+            >
+              {onToggleAudio && (
+                <AudioHeadphonesButton active={audioActive} onToggle={onToggleAudio} />
+              )}
+
+              {onReplayIntro && (
+                <button
+                  type="button"
+                  onClick={onReplayIntro}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-sm border border-[#DBD8CC]/30 bg-[#050606]/80 px-3 font-sans text-[10px] font-semibold tracking-[0.18em] text-[#DBD8CC]/85 uppercase transition-colors hover:border-[#07C894] hover:text-[#07C894] sm:h-9"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>REPLAY INTRO</span>
+                </button>
+              )}
+            </motion.div>
 
             {/* Subtle matte dark paper fiber grain */}
             <div
@@ -113,8 +145,8 @@ export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
               className="pointer-events-none absolute inset-5 border border-[#71826A]/25 sm:inset-8"
             />
 
-            {/* ── MINIMAL CUTE CUTOUT STICKERS ON THE GATE (2 subtle touches) ── */}
-            {/* 1) Cute Spider-Man hanging upside-down from the top-left ceiling */}
+            {/* ── BALANCED CUTE AVENGERS CUTOUTS ON THE GATE (3 tasteful accents) ── */}
+            {/* 1) Cute Spider-Man hanging cleanly clear of the top-left logo */}
             <motion.div
               aria-hidden="true"
               initial={{ y: -120, opacity: 0 }}
@@ -129,13 +161,13 @@ export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
                 rotate: { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 1.05 },
               }}
               style={{ transformOrigin: 'top center' }}
-              className="pointer-events-none fixed top-0 left-5 z-20 sm:left-14"
+              className="pointer-events-none fixed top-0 left-36 z-20 hidden sm:left-48 sm:block"
             >
               <img
                 src="/assets/cutouts/spiderman_hanging.png"
                 alt=""
                 draggable={false}
-                className="h-24 w-auto drop-shadow-[0_12px_20px_rgba(0,0,0,0.85)] sm:h-36"
+                className="h-28 w-auto drop-shadow-[0_12px_20px_rgba(0,0,0,0.85)] md:h-34"
               />
             </motion.div>
 
@@ -159,6 +191,29 @@ export const TunnelEntranceGate: React.FC<TunnelEntranceGateProps> = ({
                 alt=""
                 draggable={false}
                 className="h-24 w-auto drop-shadow-[0_10px_24px_rgba(7,200,148,0.25)] sm:h-32"
+              />
+            </motion.div>
+
+            {/* 3) Cute Loki peeking subtly from the bottom-right edge */}
+            <motion.div
+              aria-hidden="true"
+              initial={{ x: 70, opacity: 0 }}
+              animate={
+                isReady
+                  ? { x: [0, -3, 0], opacity: 0.9 }
+                  : { x: 70, opacity: 0 }
+              }
+              transition={{
+                opacity: { duration: 0.75, delay: isReady ? 0.95 : 0 },
+                x: { duration: 4.6, repeat: Infinity, ease: 'easeInOut', delay: 0.95 },
+              }}
+              className="pointer-events-none fixed right-0 bottom-8 z-20 sm:bottom-14"
+            >
+              <img
+                src="/assets/cutouts/loki_peeking.png"
+                alt=""
+                draggable={false}
+                className="h-22 w-auto drop-shadow-[0_10px_22px_rgba(0,0,0,0.85)] sm:h-28"
               />
             </motion.div>
 

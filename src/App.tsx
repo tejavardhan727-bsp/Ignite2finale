@@ -7,10 +7,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   GalleryCorridor,
   type CorridorItem,
+  type GalleryCorridorHandle,
 } from './components/ui/gallery-corridor';
 import { SpiderCursor } from './components/ui/spider-cursor';
 import { IntroVideoPlayer } from './components/IntroVideoPlayer';
 import { TunnelEntranceGate } from './components/TunnelEntranceGate';
+import { PortalHeader } from './components/PortalHeader';
 import {
   BackgroundAudio,
   type BackgroundAudioHandle,
@@ -27,6 +29,7 @@ import {
   buildCouponsForTeam,
   buildPitchingQueueForTeam,
   CORRIDOR_SECTIONS,
+  DEFAULT_ANNOUNCEMENTS,
   DEFAULT_EVENT_CONFIG,
   DEFAULT_TIMELINE,
   HELP_DESK_CONTACTS,
@@ -42,10 +45,9 @@ import type {
   SectionId,
 } from './types/portal';
 
-const STORAGE_KEY = 'ignite_2_portal_state_v1';
+const STORAGE_KEY = 'ignite_2_portal_state_v2';
 
-// Exact 11-color Doomsday palette solid square card themes:
-// #050606, #152416, #1D761C, #585855, #DBD8CC, #78461B, #B07D37, #71826A, #38A88E, #07C894, #41D54B
+// Exact 11-color Doomsday palette accents for the 7 full-bleed opaque Avengers squares
 const TUNNEL_BOX_THEMES: Record<
   SectionId,
   { accent: string; bgPrimary: string; bgSecondary: string; text: string }
@@ -59,20 +61,20 @@ const TUNNEL_BOX_THEMES: Record<
   'event-timeline': {
     bgPrimary: '#38A88E',
     bgSecondary: '#152416',
-    accent: '#DBD8CC',
-    text: '#050606',
+    accent: '#07C894',
+    text: '#DBD8CC',
   },
   'food-coupons': {
     bgPrimary: '#78461B',
     bgSecondary: '#B07D37',
-    accent: '#DBD8CC',
+    accent: '#B07D37',
     text: '#DBD8CC',
   },
   'pitching-slots': {
     bgPrimary: '#07C894',
     bgSecondary: '#1D761C',
-    accent: '#DBD8CC',
-    text: '#050606',
+    accent: '#07C894',
+    text: '#DBD8CC',
   },
   'judges-panel': {
     bgPrimary: '#585855',
@@ -83,8 +85,8 @@ const TUNNEL_BOX_THEMES: Record<
   'help-desk': {
     bgPrimary: '#B07D37',
     bgSecondary: '#78461B',
-    accent: '#050606',
-    text: '#050606',
+    accent: '#B07D37',
+    text: '#DBD8CC',
   },
   'assigned-volunteers': {
     bgPrimary: '#152416',
@@ -140,9 +142,20 @@ export default function App() {
   const [introReplayMode, setIntroReplayMode] = useState<boolean>(false);
   const [entered, setEntered] = useState<boolean>(false);
   const [exploringIndex, setExploringIndex] = useState<number | null>(null);
+  const [activeTunnelIndex, setActiveTunnelIndex] = useState<number>(0);
+  const [isAtTunnelEntry, setIsAtTunnelEntry] = useState<boolean>(true);
+  const [showTunnelReplay, setShowTunnelReplay] = useState<boolean>(true);
+  const [audioActive, setAudioActive] = useState<boolean>(false);
+
   const audioControllerRef = useRef<BackgroundAudioHandle | null>(null);
+  const corridorRef = useRef<GalleryCorridorHandle | null>(null);
+
+  const handleToggleAudio = () => {
+    audioControllerRef.current?.toggleAudio();
+  };
 
   const handleReplayIntro = () => {
+    setExploringIndex(null);
     setIntroReplayMode(true);
     setShowIntro(true);
   };
@@ -155,6 +168,11 @@ export default function App() {
   const handleEnterTunnel = () => {
     setEntered(true);
     audioControllerRef.current?.playFromGesture();
+  };
+
+  const handleGoHome = () => {
+    setExploringIndex(null);
+    corridorRef.current?.goHome();
   };
 
   useEffect(() => {
@@ -205,6 +223,7 @@ export default function App() {
           bgPrimary: theme.bgPrimary,
           bgSecondary: theme.bgSecondary,
           textColor: theme.text,
+          imageSrc: sec.image,
         };
       }),
     []
@@ -215,10 +234,27 @@ export default function App() {
   const activeSectionMeta =
     exploringIndex !== null ? CORRIDOR_SECTIONS[exploringIndex] ?? null : null;
 
+  const activeHeaderSectionId: SectionId | null =
+    openSectionId ?? CORRIDOR_SECTIONS[activeTunnelIndex]?.id ?? null;
+
   const handleOpenSectionById = (sectionId: SectionId) => {
     const idx = CORRIDOR_SECTIONS.findIndex((s) => s.id === sectionId);
     if (idx >= 0) {
       setExploringIndex(idx);
+      corridorRef.current?.goToSection(idx);
+    }
+  };
+
+  const handleHeaderSelectSection = (sectionId: SectionId) => {
+    const idx = CORRIDOR_SECTIONS.findIndex((s) => s.id === sectionId);
+    if (idx < 0) return;
+    if (exploringIndex !== null) {
+      // Already exploring inside an overlay: switch directly to the selected section
+      setExploringIndex(idx);
+      corridorRef.current?.goToSection(idx);
+    } else {
+      // Inside the 3D tunnel: glide smoothly to the square so it arrives in center with EXPLORE
+      corridorRef.current?.goToSection(idx);
     }
   };
 
@@ -264,14 +300,34 @@ export default function App() {
 
   return (
     <SpiderCursor className="relative h-dvh w-screen overflow-hidden bg-[#050606] text-[#DBD8CC]">
-      {/* FULL-PAGE DOOMSDAY PALETTE HYPERSPACE VORTEX ENDLESS TUNNEL + CUTE AVENGERS */}
+      {/* UNIFIED IGNITE 2.0 PORTAL HEADER (Desktop & Mobile Responsive) */}
+      {entered && !showIntro && (
+        <PortalHeader
+          sections={CORRIDOR_SECTIONS}
+          activeSectionId={activeHeaderSectionId}
+          isAtEntry={isAtTunnelEntry}
+          isExploring={exploringIndex !== null}
+          announcements={DEFAULT_ANNOUNCEMENTS}
+          audioActive={audioActive}
+          onToggleAudio={handleToggleAudio}
+          onGoHome={handleGoHome}
+          onSelectSection={handleHeaderSelectSection}
+          onReplayIntro={handleReplayIntro}
+          showReplay={showTunnelReplay}
+        />
+      )}
+
+      {/* FULL-PAGE RADIANT DOOMSDAY WAVE-MOTION TUNNEL + 3D ORGANISER HOARDINGS + OPAQUE AVENGERS SQUARES */}
       <GalleryCorridor
+        ref={corridorRef}
         className="h-full w-full"
         items={tunnelItems}
         entered={entered}
         onExploreSection={(idx) => setExploringIndex(idx)}
         isExploring={exploringIndex !== null}
-        onReplayIntro={handleReplayIntro}
+        onActiveIndexChange={setActiveTunnelIndex}
+        onAtEntryChange={setIsAtTunnelEntry}
+        onShowReplayChange={setShowTunnelReplay}
         disableKeyboard={showIntro}
       />
 
@@ -281,19 +337,25 @@ export default function App() {
         isReady={!showIntro}
         onEnter={handleEnterTunnel}
         onReplayIntro={handleReplayIntro}
+        audioActive={audioActive}
+        onToggleAudio={handleToggleAudio}
       />
 
-      {/* INTRO VIDEO AT THE BEGINNING OF THE WEBSITE (With Skip Intro & Cinematic Doomsday Handoff) */}
+      {/* INTRO VIDEO AT THE BEGINNING OF THE WEBSITE (Desktop Full-Screen & Mobile 16:9) */}
       <IntroVideoPlayer
         isVisible={showIntro}
         preferUnmuted={introReplayMode}
         onComplete={handleIntroComplete}
       />
 
-      {/* LOOPING WEBSITE THEME AUDIO + PERSISTENT AUDIO ON/OFF CONTROL */}
-      <BackgroundAudio ref={audioControllerRef} isSuspended={showIntro} />
+      {/* LOOPING WEBSITE THEME AUDIO CONTROLLER */}
+      <BackgroundAudio
+        ref={audioControllerRef}
+        isSuspended={showIntro}
+        onActiveChange={setAudioActive}
+      />
 
-      {/* SECTION DETAILS OVERLAY: Opens after clicking EXPLORE on any auto-presented poster */}
+      {/* SECTION DETAILS OVERLAY: Opens strictly after clicking EXPLORE on any centered square */}
       <SectionOverlay
         activeSection={activeSectionMeta}
         allSections={CORRIDOR_SECTIONS}

@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { ArrowRight, ChevronDown, RotateCcw } from "lucide-react";
+import { ArrowRight, ChevronDown } from "lucide-react";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -23,7 +30,12 @@ import {
   WebGLRenderer,
 } from "three";
 import { cn } from "../../lib/utils";
-import { createPanelLabelTexture, drawPanelLabelCanvas } from "../../utils/panelTexture";
+import { ORGANISER_PARTNERS } from "../../data/portalData";
+import {
+  createOrganiserHoardingTexture,
+  createPanelLabelTexture,
+  refreshPanelLabelTexture,
+} from "../../utils/panelTexture";
 
 export type CorridorItem = {
   id: string;
@@ -32,6 +44,12 @@ export type CorridorItem = {
   bgPrimary?: string;
   bgSecondary?: string;
   textColor?: string;
+  imageSrc?: string;
+};
+
+export type GalleryCorridorHandle = {
+  goHome: () => void;
+  goToSection: (sectionIdx: number) => void;
 };
 
 export type GalleryCorridorProps = Omit<ComponentProps<"div">, "children"> & {
@@ -39,8 +57,9 @@ export type GalleryCorridorProps = Omit<ComponentProps<"div">, "children"> & {
   entered: boolean;
   onExploreSection: (index: number) => void;
   isExploring: boolean;
-  onReplayIntro?: () => void;
   onActiveIndexChange?: (index: number) => void;
+  onAtEntryChange?: (atEntry: boolean) => void;
+  onShowReplayChange?: (show: boolean) => void;
   disableKeyboard?: boolean;
 };
 
@@ -87,6 +106,22 @@ type TunnelSticker = {
   mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
 };
 
+type HoardingPlacement = {
+  logoSrc: string;
+  label: string;
+  accentHex: string;
+  slotOffset: number;
+  theta: number;
+  radiusScale: number;
+  phase: number;
+};
+
+type TunnelHoarding = {
+  spec: HoardingPlacement;
+  mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
+  texture: CanvasTexture;
+};
+
 type PathSample = {
   center: Vector3;
   tangent: Vector3;
@@ -113,7 +148,7 @@ const PANEL_H = 2 * RING_CELL;
 const PANEL_COLS = 18;
 const PANEL_ROWS = 16;
 
-// Generous distance from entry to Participant Details, and sweeping endless travel gaps between squares
+// Generous distance from entry to Team Details, and sweeping endless travel gaps between squares
 const START = 22 * RING_CELL; // ~40.2 units away from tunnel entry
 const SPACING = 22 * RING_CELL; // ~40.2 units curving gap between consecutive squares
 const BACK = 6.2;
@@ -121,37 +156,106 @@ const PROXIMITY_RANGE = 9.4;
 const SETTLE_WINDOW = 7.4;
 const PATH_STEP = 0.25;
 
-// Minimal 3 cute cutout stickers spaced far apart inside the 7-section endless loop
+// Balanced 5 cute Avengers cutouts spaced cleanly across the 7-section endless loop
 const MINIMAL_TUNNEL_STICKERS: StickerSpec[] = [
   {
     src: "/assets/cutouts/spiderman_hanging.png",
     aspect: 121 / 306,
-    height: 2.3,
-    slotOffset: 0.48,
+    height: 2.2,
+    slotOffset: 0.52,
     theta: Math.PI * 0.5,
-    radiusScale: 0.74,
+    radiusScale: 0.75,
     mode: "hang",
     phase: 0.5,
   },
   {
     src: "/assets/cutouts/doom_glow.png",
     aspect: 351 / 455,
-    height: 2.15,
-    slotOffset: 2.52,
+    height: 2.0,
+    slotOffset: 1.95,
     theta: 0.08 * Math.PI,
     radiusScale: 0.78,
     mode: "float",
-    phase: 2.1,
+    phase: 1.8,
   },
   {
-    src: "/assets/cutouts/loki_peeking.png",
-    aspect: 212 / 334,
-    height: 2.1,
-    slotOffset: 4.5,
+    src: "/assets/cutouts/thor_peeking.png",
+    aspect: 210 / 280,
+    height: 1.9,
+    slotOffset: 3.45,
     theta: 0.92 * Math.PI,
     radiusScale: 0.8,
     mode: "peek-left",
-    phase: 4.0,
+    phase: 3.1,
+  },
+  {
+    src: "/assets/cutouts/ironman_peeking.png",
+    aspect: 215 / 260,
+    height: 1.9,
+    slotOffset: 4.92,
+    theta: 0.14 * Math.PI,
+    radiusScale: 0.79,
+    mode: "float",
+    phase: 4.4,
+  },
+  {
+    src: "/assets/cutouts/cap_peeking.png",
+    aspect: 230 / 270,
+    height: 1.9,
+    slotOffset: 6.38,
+    theta: 0.88 * Math.PI,
+    radiusScale: 0.8,
+    mode: "peek-left",
+    phase: 5.6,
+  },
+];
+
+// Official Organiser & Partner glowing 3D hoardings mounted here and there along the upper walls of the tunnel
+const TUNNEL_ORGANISER_HOARDINGS: HoardingPlacement[] = [
+  {
+    logoSrc: ORGANISER_PARTNERS[0].logoSrc,
+    label: "PESNEXT · Innovation & Incubation",
+    accentHex: "#41D54B",
+    slotOffset: -0.42, // greets visitors along the opening stretch before Team Details
+    theta: 0.28 * Math.PI,
+    radiusScale: 0.73,
+    phase: 0.2,
+  },
+  {
+    logoSrc: ORGANISER_PARTNERS[1].logoSrc,
+    label: "inunity · Innovation for Community",
+    accentHex: "#07C894",
+    slotOffset: 0.82,
+    theta: 0.72 * Math.PI,
+    radiusScale: 0.73,
+    phase: 1.3,
+  },
+  {
+    logoSrc: ORGANISER_PARTNERS[2].logoSrc,
+    label: "IIC-PESCE · Innovation Council",
+    accentHex: "#B07D37",
+    slotOffset: 2.38,
+    theta: 0.26 * Math.PI,
+    radiusScale: 0.73,
+    phase: 2.4,
+  },
+  {
+    logoSrc: ORGANISER_PARTNERS[3].logoSrc,
+    label: "NAIN · Startup Karnataka",
+    accentHex: "#41D54B",
+    slotOffset: 3.85,
+    theta: 0.74 * Math.PI,
+    radiusScale: 0.73,
+    phase: 3.7,
+  },
+  {
+    logoSrc: ORGANISER_PARTNERS[4].logoSrc,
+    label: "IIIT Bangalore",
+    accentHex: "#38A88E",
+    slotOffset: 5.42,
+    theta: 0.28 * Math.PI,
+    radiusScale: 0.73,
+    phase: 4.9,
   },
 ];
 
@@ -375,15 +479,14 @@ function createPanelGeometry(path: EndlessTunnelPath, pl: PanelPlacement) {
   return { geo, posAttr, nrmAttr };
 }
 
-// ─── LAYER 1: FULL 360° DOOMSDAY GREEN DISPLAY-LIGHT ARCHITECTURAL METALLIC TUNNEL ───
-// Uses the exact 11-color Doomsday palette:
-// #050606, #152416, #1D761C, #585855, #DBD8CC, #78461B, #B07D37, #71826A, #38A88E, #07C894, #41D54B
+// ─── LAYER 1: RADIANT 360° DOOMSDAY GREEN GLOWING TUNNEL WITH SCROLL WAVE MOTION ───
 function createArchitecturalTunnelMesh() {
   const rings = VISIBLE_RINGS + 1;
   const cols = TUBE_RADIAL_SEGS + 1;
   const vertCount = rings * cols;
 
   const posArr = new Float32Array(vertCount * 3);
+  const radArr = new Float32Array(vertCount * 3);
   const tArr = new Float32Array(vertCount);
   const thetaArr = new Float32Array(vertCount);
   const idx: number[] = [];
@@ -405,9 +508,11 @@ function createArchitecturalTunnelMesh() {
 
   const geo = new BufferGeometry();
   const posAttr = new BufferAttribute(posArr, 3);
+  const radAttr = new BufferAttribute(radArr, 3);
   const tAttr = new BufferAttribute(tArr, 1);
 
   geo.setAttribute("position", posAttr);
+  geo.setAttribute("aRadial", radAttr);
   geo.setAttribute("aT", tAttr);
   geo.setAttribute("aTheta", new BufferAttribute(thetaArr, 1));
   geo.setIndex(idx);
@@ -416,13 +521,28 @@ function createArchitecturalTunnelMesh() {
     vertexShader: /* glsl */ `
       attribute float aT;
       attribute float aTheta;
+      attribute vec3 aRadial;
+      uniform float uTime;
+      uniform float uWave;
+      uniform float uScrollPhase;
       varying float vT;
       varying float vTheta;
       varying float vDepth;
+      varying float vWaveCrest;
+
       void main() {
         vT = aT;
         vTheta = aTheta;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+
+        // Smooth sculptural wave motion rippling along the tunnel walls while scrolling
+        float w1 = sin(aT * 0.42 - uScrollPhase * 0.92 + aTheta * 2.0);
+        float w2 = cos(aT * 0.22 + uTime * 1.4 - aTheta * 3.0);
+        float amp = 0.055 + uWave * 0.34;
+        float disp = (w1 * 0.68 + w2 * 0.32) * amp;
+        vWaveCrest = clamp(0.5 + 0.5 * w1, 0.0, 1.0);
+
+        vec3 displaced = position + aRadial * disp;
+        vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
       }
@@ -431,9 +551,12 @@ function createArchitecturalTunnelMesh() {
       uniform float uTime;
       uniform float uDim;
       uniform float uWarp;
+      uniform float uWave;
+      uniform float uScrollPhase;
       varying float vT;
       varying float vTheta;
       varying float vDepth;
+      varying float vWaveCrest;
 
       const float PI = 3.14159265359;
       const float TWO_PI = 6.28318530718;
@@ -452,64 +575,66 @@ function createArchitecturalTunnelMesh() {
       const vec3 C_PLASMA = vec3(0.255, 0.835, 0.294); // #41D54B
 
       void main() {
-        // Glossy dark Latverian steel tunnel shell (#050606 -> #152416 -> subtle #585855 sheen)
-        float sheen = 0.5 + 0.5 * cos(vTheta * 2.0 - 0.6);
-        vec3 col = mix(C_VOID, C_FOREST, 0.62 + sheen * 0.38);
-        col += C_STEEL * pow(sheen, 4.0) * 0.08;
+        // Glossy dark Latverian steel tunnel shell with radiant emerald wave wash
+        float sheen = 0.5 + 0.5 * cos(vTheta * 2.0 - 0.6 + uScrollPhase * 0.15);
+        vec3 col = mix(C_VOID, C_FOREST, 0.68 + sheen * 0.32);
+        col += C_STEEL * pow(sheen, 4.0) * 0.10;
 
-        // Rhythmic circular steel panel ribs & glowing recessed Doomsday cove lights ALL AROUND 360°
+        // Rhythmic circular steel panel ribs & glowing recessed Doomsday light coves ALL AROUND 360°
         float ribPhase = fract(vT * 0.384);
         float ribBody = smoothstep(0.18, 0.30, ribPhase) * (1.0 - smoothstep(0.70, 0.82, ribPhase));
-        float ribBevel = exp(-pow((ribPhase - 0.24) * 18.0, 2.0)) + exp(-pow((ribPhase - 0.76) * 18.0, 2.0));
-        float ringPulse = 0.78 + 0.22 * sin(vT * 0.22 - uTime * 2.1);
+        float ribBevel = exp(-pow((ribPhase - 0.24) * 16.0, 2.0)) + exp(-pow((ribPhase - 0.76) * 16.0, 2.0));
+        float ringPulse = 0.82 + 0.28 * sin(vT * 0.26 - uTime * 2.5 - uScrollPhase * 0.5);
 
-        // Recessed Doomsday emerald & arcane teal light coves tucked between every structural ring
-        vec3 coveCol = mix(C_CLOAK, C_TEAL, 0.45 + 0.45 * sin(vTheta * 3.0 + vT * 0.08));
-        col = mix(col + coveCol * 0.36 * ringPulse, C_VOID * 1.15, ribBody * 0.72);
-        // Subtle metallic gold & sage bevel highlights catching light on the curved steel rings
-        col += mix(C_TEAL, C_GOLD, 0.28) * ribBevel * 0.38;
+        // Luminous Doomsday emerald & cyan-teal light coves tucked between every structural ring
+        vec3 coveCol = mix(C_CLOAK, C_CYAN, 0.42 + 0.42 * sin(vTheta * 3.0 + vT * 0.10 - uTime * 0.9));
+        col = mix(col + coveCol * 0.58 * ringPulse, C_VOID * 1.15, ribBody * 0.66);
+        col += mix(C_PLASMA, C_GOLD, 0.26) * ribBevel * 0.62;
 
-        // ── 8 LONGITUDINAL SEGMENTED DOOMSDAY GREEN DISPLAY LIGHT TRACKS ALL AROUND 360° ──
-        // Straight segmented display bars running symmetrically around top, bottom, left, right & diagonals!
+        // Traveling luminous emerald surge rings pulsing down the curving tunnel
+        float surgeWave = pow(0.5 + 0.5 * sin(vT * 0.19 - uTime * 3.1 - uScrollPhase * 0.9), 7.0);
+        col += mix(C_PLASMA, C_CYAN, 0.45) * surgeWave * (0.42 + uWave * 0.48);
+
+        // ── 8 LONGITUDINAL RADIANT DOOMSDAY GREEN DISPLAY LIGHT TRACKS ALL AROUND 360° ──
         float trackIdx = floor((vTheta / TWO_PI) * 8.0 + 0.5);
-        float trackCoord = abs(fract((vTheta / TWO_PI) * 8.0 + 0.5) - 0.5); // 0 right on each of the 8 light lines
+        float trackCoord = abs(fract((vTheta / TWO_PI) * 8.0 + 0.5) - 0.5);
 
-        // Crisp dark modular fixture joints dividing each glowing green LED bar
         float segOffset = fract(trackIdx * 0.37);
-        float segJoint = smoothstep(0.014, 0.032, abs(fract(vT * 0.20 + segOffset) - 0.5));
+        float segJoint = smoothstep(0.014, 0.030, abs(fract(vT * 0.20 + segOffset) - 0.5));
 
-        // Alternate vivid #41D54B (Doom Plasma Green) & #07C894 (Doomsday Cyan-Emerald) tracks around the tunnel
         float alt = mod(trackIdx, 2.0);
-        vec3 trackGreen = mix(C_PLASMA, C_CYAN, alt * 0.75);
-        vec3 trackCoreCol = mix(trackGreen, C_IVORY, 0.36);
+        vec3 trackGreen = mix(C_PLASMA, C_CYAN, alt * 0.72);
+        vec3 trackCoreCol = mix(trackGreen, C_IVORY, 0.46);
 
-        // Sharp glowing display light bar core + wide atmospheric green wall bloom
-        float barCore = (1.0 - smoothstep(0.022, 0.050, trackCoord)) * segJoint;
-        float barMidHalo = exp(-trackCoord * 13.5) * (0.55 + 0.45 * segJoint);
-        float barWideBloom = exp(-trackCoord * 5.8);
+        // Bright glowing LED core + wide atmospheric green wall bloom
+        float barCore = (1.0 - smoothstep(0.022, 0.052, trackCoord)) * segJoint;
+        float barMidHalo = exp(-trackCoord * 11.0) * (0.62 + 0.38 * segJoint);
+        float barWideBloom = exp(-trackCoord * 4.4);
 
-        // Traveling high-energy Doomsday pulse racing along the display light strips
-        float stripWave = 0.85 + 0.25 * sin(vT * 0.26 - uTime * 2.6 + trackIdx * 0.9);
+        float stripWave = 0.92 + 0.30 * sin(vT * 0.28 - uTime * 2.9 + trackIdx * 0.9);
 
-        col += C_CLOAK * barWideBloom * 0.34;
-        col += trackGreen * barMidHalo * 0.72 * stripWave;
-        col = mix(col, trackCoreCol * (1.28 + uWarp * 0.24) * stripWave, barCore);
+        col += C_CLOAK * barWideBloom * (0.50 + vWaveCrest * 0.22);
+        col += trackGreen * barMidHalo * (0.98 + uWave * 0.32) * stripWave;
+        col = mix(col, trackCoreCol * (1.52 + uWarp * 0.34) * stripWave, barCore);
 
-        // Secondary delicate hairline bronze-gold (#B07D37) accent rails midway between green display tracks
+        // Secondary delicate glowing bronze-gold (#B07D37) accent rails midway between green display tracks
         float railCoord = abs(fract((vTheta / TWO_PI) * 8.0) - 0.5);
-        float goldRail = (1.0 - smoothstep(0.008, 0.020, railCoord)) * (1.0 - ribBody * 0.65);
-        col += mix(C_BRONZE, C_GOLD, 0.72) * goldRail * 0.55;
+        float goldRail = (1.0 - smoothstep(0.008, 0.022, railCoord)) * (1.0 - ribBody * 0.62);
+        col += mix(C_BRONZE, C_GOLD, 0.80) * goldRail * (0.72 + uWave * 0.32);
 
-        // ── VOLUMETRIC DOOMSDAY EMERALD-TEAL ATMOSPHERIC HAZE IN THE CURVING DISTANCE ──
-        float midHaze = smoothstep(14.0, 56.0, vDepth) * (1.0 - smoothstep(66.0, 108.0, vDepth));
-        vec3 doomsdayHaze = mix(C_CLOAK, C_TEAL, 0.52);
-        col = mix(col, doomsdayHaze * 0.68, midHaze * 0.48);
+        // Kinetic wave-crest emerald shimmer that amplifies smoothly as you scroll
+        col += C_TEAL * pow(vWaveCrest, 3.0) * (0.10 + uWave * 0.26);
+
+        // ── RADIANT DOOMSDAY EMERALD-TEAL VOLUMETRIC GLOW IN THE CURVING DISTANCE ──
+        float midHaze = smoothstep(14.0, 56.0, vDepth) * (1.0 - smoothstep(68.0, 110.0, vDepth));
+        vec3 doomsdayHaze = mix(C_CLOAK, C_CYAN, 0.56);
+        col = mix(col, doomsdayHaze * 0.92, midHaze * 0.56);
 
         // Smooth far fade into obsidian void #050606 at rolling horizon
-        float farFade = 1.0 - smoothstep(74.0, 108.0, vDepth);
+        float farFade = 1.0 - smoothstep(76.0, 110.0, vDepth);
         col *= farFade;
 
-        // Softly dim tunnel walls when a colored section square auto-presents in the center
+        // Softly dim tunnel walls when a section square auto-presents in the center
         col *= (1.0 - uDim * 0.65);
 
         gl_FragColor = vec4(col, 1.0);
@@ -520,6 +645,8 @@ function createArchitecturalTunnelMesh() {
       uTime: { value: 0 },
       uDim: { value: 0 },
       uWarp: { value: 0 },
+      uWave: { value: 0 },
+      uScrollPhase: { value: 0 },
     },
   });
 
@@ -527,16 +654,18 @@ function createArchitecturalTunnelMesh() {
   mesh.frustumCulled = false;
   mesh.renderOrder = 0;
 
-  return { mesh, posAttr, tAttr, mat };
+  return { mesh, posAttr, radAttr, tAttr, mat };
 }
 
 function updateRollingTunnelMesh(
   path: EndlessTunnelPath,
   baseRing: number,
   tubePosAttr: BufferAttribute,
+  tubeRadAttr: BufferAttribute,
   tubeTAttr: BufferAttribute
 ): void {
   const tubePos = tubePosAttr.array as Float32Array;
+  const tubeRad = tubeRadAttr.array as Float32Array;
   const tubeT = tubeTAttr.array as Float32Array;
 
   const rings = VISIBLE_RINGS + 1;
@@ -563,30 +692,46 @@ function updateRollingTunnelMesh(
       const i = r * cols + s;
       const c = cosTable[s];
       const sn = sinTable[s];
-      tubePos[i * 3] = sCenter.x + (sRight.x * c + sUp.x * sn) * RADIUS;
-      tubePos[i * 3 + 1] = sCenter.y + (sRight.y * c + sUp.y * sn) * RADIUS;
-      tubePos[i * 3 + 2] = sCenter.z + (sRight.z * c + sUp.z * sn) * RADIUS;
+      const rx = sRight.x * c + sUp.x * sn;
+      const ry = sRight.y * c + sUp.y * sn;
+      const rz = sRight.z * c + sUp.z * sn;
+
+      tubePos[i * 3] = sCenter.x + rx * RADIUS;
+      tubePos[i * 3 + 1] = sCenter.y + ry * RADIUS;
+      tubePos[i * 3 + 2] = sCenter.z + rz * RADIUS;
+
+      tubeRad[i * 3] = rx;
+      tubeRad[i * 3 + 1] = ry;
+      tubeRad[i * 3 + 2] = rz;
+
       tubeT[i] = t;
     }
   }
 
   tubePosAttr.needsUpdate = true;
+  tubeRadAttr.needsUpdate = true;
   tubeTAttr.needsUpdate = true;
 }
 
-// ─── LAYER 2: PHYSICAL 3D SCULPTED FULL-SURROUND STEEL RINGS WITH DOOMSDAY GREEN GLOWING RIMS ───
+// ─── LAYER 2: PHYSICAL 3D SCULPTED FULL-SURROUND STEEL RINGS WITH RADIANT GREEN GLOWING RIMS ───
 function createTunnelRibs() {
   const vertsPerRib = (RIB_ARC_SEGS + 1) * 2;
   const totalVerts = RIB_COUNT * vertsPerRib;
   const posArr = new Float32Array(totalVerts * 3);
+  const radArr = new Float32Array(totalVerts * 3);
+  const tArr = new Float32Array(totalVerts);
+  const thetaArr = new Float32Array(totalVerts);
   const edgeArr = new Float32Array(totalVerts);
   const idx: number[] = [];
 
   for (let r = 0; r < RIB_COUNT; r++) {
     const baseV = r * vertsPerRib;
     for (let s = 0; s <= RIB_ARC_SEGS; s++) {
+      const theta = (s / RIB_ARC_SEGS) * Math.PI * 2;
       edgeArr[baseV + s * 2] = 0;
       edgeArr[baseV + s * 2 + 1] = 1;
+      thetaArr[baseV + s * 2] = theta;
+      thetaArr[baseV + s * 2 + 1] = theta;
     }
     for (let s = 0; s < RIB_ARC_SEGS; s++) {
       const a = baseV + s * 2;
@@ -597,18 +742,40 @@ function createTunnelRibs() {
 
   const geo = new BufferGeometry();
   const posAttr = new BufferAttribute(posArr, 3);
+  const radAttr = new BufferAttribute(radArr, 3);
+  const tAttr = new BufferAttribute(tArr, 1);
+
   geo.setAttribute("position", posAttr);
+  geo.setAttribute("aRadial", radAttr);
+  geo.setAttribute("aT", tAttr);
+  geo.setAttribute("aTheta", new BufferAttribute(thetaArr, 1));
   geo.setAttribute("aEdge", new BufferAttribute(edgeArr, 1));
   geo.setIndex(idx);
 
   const mat = new ShaderMaterial({
     vertexShader: /* glsl */ `
       attribute float aEdge;
+      attribute float aT;
+      attribute float aTheta;
+      attribute vec3 aRadial;
+      uniform float uTime;
+      uniform float uWave;
+      uniform float uScrollPhase;
       varying float vEdge;
       varying float vDepth;
+      varying float vPulse;
+
       void main() {
         vEdge = aEdge;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float w1 = sin(aT * 0.42 - uScrollPhase * 0.92 + aTheta * 2.0);
+        float w2 = cos(aT * 0.22 + uTime * 1.4 - aTheta * 3.0);
+        float amp = 0.055 + uWave * 0.34;
+        float disp = (w1 * 0.68 + w2 * 0.32) * amp;
+
+        vPulse = 0.78 + 0.32 * sin(aT * 0.28 - uTime * 2.6 - uScrollPhase * 0.65);
+
+        vec3 displaced = position + aRadial * disp;
+        vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
       }
@@ -617,14 +784,15 @@ function createTunnelRibs() {
       uniform float uDim;
       varying float vEdge;
       varying float vDepth;
+      varying float vPulse;
       void main() {
-        // Dark sculpted Latverian steel rings (#050606 / #152416) with glowing #41D54B / #07C894 inner edge!
-        vec3 steelDark = vec3(0.020, 0.036, 0.026);
-        vec3 rimGreen = vec3(0.18, 0.84, 0.44);
-        float rim = pow(vEdge, 4.5);
-        vec3 col = mix(steelDark, rimGreen, rim * 0.92);
+        // Dark sculpted Latverian steel rings with bright glowing #41D54B / #07C894 inner edge!
+        vec3 steelDark = vec3(0.024, 0.046, 0.032);
+        vec3 rimGreen = vec3(0.24, 0.94, 0.56);
+        float rim = pow(vEdge, 3.6);
+        vec3 col = mix(steelDark, rimGreen * (1.15 * vPulse), rim * 0.96);
 
-        float farFade = 1.0 - smoothstep(56.0, 94.0, vDepth);
+        float farFade = 1.0 - smoothstep(58.0, 96.0, vDepth);
         float nearFade = smoothstep(0.25, 0.95, vDepth);
         col *= farFade * (1.0 - uDim * 0.65);
 
@@ -635,6 +803,9 @@ function createTunnelRibs() {
     transparent: true,
     uniforms: {
       uDim: { value: 0 },
+      uTime: { value: 0 },
+      uWave: { value: 0 },
+      uScrollPhase: { value: 0 },
     },
   });
 
@@ -642,15 +813,19 @@ function createTunnelRibs() {
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
 
-  return { mesh, posAttr, mat };
+  return { mesh, posAttr, radAttr, tAttr, mat };
 }
 
 function updateTunnelRibs(
   path: EndlessTunnelPath,
   baseRibIndex: number,
-  posAttr: BufferAttribute
+  posAttr: BufferAttribute,
+  radAttr: BufferAttribute,
+  tAttr: BufferAttribute
 ): void {
   const arr = posAttr.array as Float32Array;
+  const radArr = radAttr.array as Float32Array;
+  const tArr = tAttr.array as Float32Array;
   const sCenter = new Vector3();
   const sTan = new Vector3();
   const sRight = new Vector3();
@@ -665,6 +840,7 @@ function updateTunnelRibs(
   }
 
   let ptr = 0;
+  let tPtr = 0;
   for (let r = 0; r < RIB_COUNT; r++) {
     const t = (baseRibIndex + r) * RIB_SPACING;
     path.sampleInto(t, sCenter, sTan, sRight, sUp);
@@ -676,21 +852,33 @@ function updateTunnelRibs(
       const rz = sRight.z * c + sUp.z * sn;
 
       // Outer edge flush to tunnel cylinder
-      arr[ptr++] = sCenter.x + rx * RADIUS;
-      arr[ptr++] = sCenter.y + ry * RADIUS;
-      arr[ptr++] = sCenter.z + rz * RADIUS;
+      arr[ptr] = sCenter.x + rx * RADIUS;
+      arr[ptr + 1] = sCenter.y + ry * RADIUS;
+      arr[ptr + 2] = sCenter.z + rz * RADIUS;
+      radArr[ptr] = rx;
+      radArr[ptr + 1] = ry;
+      radArr[ptr + 2] = rz;
+      tArr[tPtr++] = t;
+      ptr += 3;
 
       // Inner sculpted flange edge
       const rIn = RADIUS - 0.28;
-      arr[ptr++] = sCenter.x + rx * rIn;
-      arr[ptr++] = sCenter.y + ry * rIn;
-      arr[ptr++] = sCenter.z + rz * rIn;
+      arr[ptr] = sCenter.x + rx * rIn;
+      arr[ptr + 1] = sCenter.y + ry * rIn;
+      arr[ptr + 2] = sCenter.z + rz * rIn;
+      radArr[ptr] = rx;
+      radArr[ptr + 1] = ry;
+      radArr[ptr + 2] = rz;
+      tArr[tPtr++] = t;
+      ptr += 3;
     }
   }
   posAttr.needsUpdate = true;
+  radAttr.needsUpdate = true;
+  tAttr.needsUpdate = true;
 }
 
-// ─── 100% SOLID OPAQUE COLORED SECTION SQUARE SHADERS (Peels smoothly to center on scroll) ───
+// ─── 100% SOLID OPAQUE FULL-BLEED AVENGERS SQUARE SHADERS (Peels smoothly to center on scroll) ───
 const PANEL_VERTEX = /* glsl */ `
 attribute vec3 aNormal;
 uniform vec3 uFlatO;
@@ -726,18 +914,18 @@ varying float vDepth;
 varying float vK;
 
 void main() {
-  // Pure 100% solid opaque Doomsday-colored card directly from CanvasTexture (zero transparency!)
+  // Pure 100% solid opaque full-bleed Avengers square card directly from CanvasTexture (zero transparency!)
   vec3 c = texture2D(uLabelTex, vUv).rgb;
 
-  // Crisp luminous outer bevel rim in the square's accent / Doomsday green
+  // Razor-thin luminous emerald/accent perimeter rim
   vec2 e = min(vUv, 1.0 - vUv) * uSize;
   float edge = min(e.x, e.y);
-  float borderRim = 1.0 - smoothstep(0.0, 0.052, edge);
-  c = mix(c, mix(uTint, vec3(0.859, 0.847, 0.800), 0.35), borderRim * (0.72 + vK * 0.28));
+  float borderRim = 1.0 - smoothstep(0.0, 0.036, edge);
+  c = mix(c, mix(uTint, vec3(0.859, 0.847, 0.800), 0.35), borderRim * (0.76 + vK * 0.24));
 
-  // Gentle distance atmospheric blend when far down the tunnel; crystal-vivid when presented
+  // Gentle distance atmospheric blend when far down the tunnel; crystal-vivid & 100% opaque when presented
   float farFade = smoothstep(28.0, 92.0, vDepth) * (1.0 - vK);
-  c = mix(c, vec3(0.04, 0.12, 0.07), farFade * 0.82);
+  c = mix(c, vec3(0.04, 0.12, 0.07), farFade * 0.80);
   c = mix(c, vec3(0.020, 0.024, 0.024), uDim * (1.0 - vK) * 0.72);
 
   gl_FragColor = vec4(c, 1.0);
@@ -759,839 +947,935 @@ const detectSoftwareWebGL = () => {
 };
 
 type Api = {
+  goHome: () => void;
   goToSection: (sectionIdx: number) => void;
   stepSection: (dir: 1 | -1) => void;
   launchFromEntry: () => void;
   updateLabels: (nextItems: CorridorItem[]) => void;
 };
 
-export function GalleryCorridor({
-  items,
-  entered,
-  onExploreSection,
-  isExploring,
-  onReplayIntro,
-  onActiveIndexChange,
-  disableKeyboard = false,
-  className,
-  ...props
-}: GalleryCorridorProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const api = useRef<Api | null>(null);
+export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridorProps>(
+  function GalleryCorridor(
+    {
+      items,
+      entered,
+      onExploreSection,
+      isExploring,
+      onActiveIndexChange,
+      onAtEntryChange,
+      onShowReplayChange,
+      disableKeyboard = false,
+      className,
+      ...props
+    },
+    ref
+  ) {
+    const rootRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const api = useRef<Api | null>(null);
 
-  const [active, setActive] = useState(0);
-  const [presentedIndex, setPresentedIndex] = useState<number | null>(null);
-  const [squareExploreTopPct, setSquareExploreTopPct] = useState<number>(62);
-  const [atEntry, setAtEntry] = useState(true);
-  const [showReplay, setShowReplay] = useState(true);
+    const [active, setActive] = useState(0);
+    const [presentedIndex, setPresentedIndex] = useState<number | null>(null);
+    const [squareExploreTopPct, setSquareExploreTopPct] = useState<number>(68);
+    const [atEntry, setAtEntry] = useState(true);
 
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-  const enteredRef = useRef(entered);
-  enteredRef.current = entered;
-  const isExploringRef = useRef(isExploring);
-  isExploringRef.current = isExploring;
-  const onExploreRef = useRef(onExploreSection);
-  onExploreRef.current = onExploreSection;
-  const onActiveChangeRef = useRef(onActiveIndexChange);
-  onActiveChangeRef.current = onActiveIndexChange;
-  const disableKeyboardRef = useRef(disableKeyboard);
-  disableKeyboardRef.current = disableKeyboard;
+    const itemsRef = useRef(items);
+    itemsRef.current = items;
+    const enteredRef = useRef(entered);
+    enteredRef.current = entered;
+    const isExploringRef = useRef(isExploring);
+    isExploringRef.current = isExploring;
+    const onActiveChangeRef = useRef(onActiveIndexChange);
+    onActiveChangeRef.current = onActiveIndexChange;
+    const onAtEntryChangeRef = useRef(onAtEntryChange);
+    onAtEntryChangeRef.current = onAtEntryChange;
+    const onShowReplayChangeRef = useRef(onShowReplayChange);
+    onShowReplayChangeRef.current = onShowReplayChange;
+    const disableKeyboardRef = useRef(disableKeyboard);
+    disableKeyboardRef.current = disableKeyboard;
 
-  const n = items.length;
+    const n = items.length;
 
-  useEffect(() => {
-    api.current?.updateLabels(items);
-  }, [items]);
+    useImperativeHandle(
+      ref,
+      () => ({
+        goHome: () => api.current?.goHome(),
+        goToSection: (sectionIdx: number) => api.current?.goToSection(sectionIdx),
+      }),
+      []
+    );
 
-  useEffect(() => {
-    const root = rootRef.current;
-    const canvas = canvasRef.current;
-    if (!root || !canvas || !n) return;
+    useEffect(() => {
+      api.current?.updateLabels(items);
+    }, [items]);
 
-    const isSoftwareGl = detectSoftwareWebGL();
-    let renderer: WebGLRenderer;
-    try {
-      renderer = new WebGLRenderer({
-        canvas,
-        antialias: !isSoftwareGl,
-        powerPreference: "high-performance",
-      });
-    } catch {
-      return;
-    }
+    useEffect(() => {
+      const root = rootRef.current;
+      const canvas = canvasRef.current;
+      if (!root || !canvas || !n) return;
 
-    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const scene = new Scene();
-    const camera = new PerspectiveCamera(64, 1, 0.08, 200);
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-
-    // Exact Doomsday obsidian void (#050606)
-    renderer.setClearColor("#050606", 1);
-
-    const path = new EndlessTunnelPath(START + n * SPACING + 160);
-
-    // Layer 1: Full 360° Doomsday green display-light metallic tunnel
-    const tunnel = createArchitecturalTunnelMesh();
-    scene.add(tunnel.mesh);
-
-    // Layer 2: Physical 3D sculpted circular steel rings with glowing Doomsday green rims
-    const ribs = createTunnelRibs();
-    scene.add(ribs.mesh);
-
-    let builtBaseRing = -1;
-    let builtBaseRib = -1;
-
-    const syncRollingGeometry = (curT: number) => {
-      const baseRing = Math.max(0, Math.floor(curT / RING_CELL));
-      if (baseRing !== builtBaseRing) {
-        builtBaseRing = baseRing;
-        updateRollingTunnelMesh(path, baseRing, tunnel.posAttr, tunnel.tAttr);
-      }
-
-      const baseRib = Math.max(0, Math.floor(curT / RIB_SPACING));
-      if (baseRib !== builtBaseRib) {
-        builtBaseRib = baseRib;
-        updateTunnelRibs(path, baseRib, ribs.posAttr);
-      }
-    };
-    syncRollingGeometry(0);
-
-    // Layer 3: Minimal 3 rare cute cutout stickers spaced far apart along the 7-section endless loop
-    const textureLoader = new TextureLoader();
-    const loadedTextures = new Map<string, Texture>();
-    const getStickerTexture = (src: string) => {
-      let tex = loadedTextures.get(src);
-      if (!tex) {
-        tex = textureLoader.load(src);
-        tex.colorSpace = SRGBColorSpace;
-        tex.minFilter = LinearFilter;
-        tex.magFilter = LinearFilter;
-        loadedTextures.set(src, tex);
-      }
-      return tex;
-    };
-
-    const stickers: TunnelSticker[] = MINIMAL_TUNNEL_STICKERS.map((spec) => {
-      const wPlane = spec.height * spec.aspect;
-      const geo = new PlaneGeometry(wPlane, spec.height);
-      if (spec.mode === "hang") {
-        geo.translate(0, -spec.height * 0.5, 0);
-      }
-      const mat = new MeshBasicMaterial({
-        map: getStickerTexture(spec.src),
-        transparent: true,
-        alphaTest: 0.08,
-        side: DoubleSide,
-        depthWrite: false,
-      });
-      const mesh = new Mesh(geo, mat);
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 3;
-      scene.add(mesh);
-      return { spec, mesh };
-    });
-
-    // Build the 7 endless-cycling 100% SOLID OPAQUE colored square panels inlaid into the side walls
-    const initialItems = itemsRef.current;
-    const pieces: Piece[] = initialItems.map((itemData, index) => {
-      const place = placementForSlot(index);
-      const color = new Color().setStyle(itemData.color, RAW);
-      const built = createPanelLabelTexture(
-        {
-          title: itemData.title,
-          accentHex: itemData.color,
-          bgPrimaryHex: itemData.bgPrimary,
-          bgSecondaryHex: itemData.bgSecondary,
-          textHex: itemData.textColor,
-          aspect: place.iw / place.ih,
-        },
-        maxAnisotropy
-      );
-      const { geo, posAttr, nrmAttr } = createPanelGeometry(path, place);
-      const mesh = new Mesh(
-        geo,
-        new ShaderMaterial({
-          vertexShader: PANEL_VERTEX,
-          fragmentShader: PANEL_FRAGMENT,
-          side: DoubleSide,
-          transparent: false,
-          depthWrite: true,
-          uniforms: {
-            uDim: { value: 0 },
-            uLabelTex: { value: built.texture },
-            uSize: { value: new Vector2(place.iw, place.ih) },
-            uTint: { value: color },
-            uFlatO: { value: new Vector3() },
-            uFlatX: { value: new Vector3(1, 0, 0) },
-            uFlatY: { value: new Vector3(0, 1, 0) },
-            uK: { value: 0 },
-          },
-        })
-      );
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 2;
-      scene.add(mesh);
-
-      return {
-        index,
-        cycle: 0,
-        place,
-        mesh,
-        posAttr,
-        nrmAttr,
-        color,
-        k: 0,
-        labelTexture: built.texture,
-        labelCanvas: built.canvas,
-      };
-    });
-
-    let w = 1;
-    let h = 1;
-    let frameId = 0;
-    let disposed = false;
-    let last = 0;
-    let visible = true;
-    let artTime = 0;
-
-    let camT = 0;
-    let targetCamT = 0;
-    let vel = 0;
-    let roll = 0;
-    let settleTimer = 0;
-
-    let activeIdxLocal = 0;
-    let presentedIdxLocal: number | null = null;
-    let exploreTopLocal = 62;
-    let atEntryLocal = true;
-    let showReplayLocal = true;
-
-    const pointer = new Vector2();
-    const look = new Vector2();
-    const ZERO = new Vector2();
-    const bx = new Vector3();
-    const by = new Vector3();
-    const bz = new Vector3();
-    const camCenter = new Vector3();
-    const camTan = new Vector3();
-    const camRight = new Vector3();
-    const camUp = new Vector3();
-    const aheadCenter = new Vector3();
-    const aheadTan = new Vector3();
-    const aheadRight = new Vector3();
-    const aheadUp = new Vector3();
-    const lookTarget = new Vector3();
-    const stCenter = new Vector3();
-    const stTan = new Vector3();
-    const stRight = new Vector3();
-    const stUp = new Vector3();
-
-    const stopTForSlot = (slot: number) => START + slot * SPACING - BACK;
-
-    const scheduleGentleSettle = () => {
-      clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(() => {
-        if (disposed || targetCamT < START - PROXIMITY_RANGE * 1.2) return;
-        const nearestSlot = Math.max(0, Math.round((targetCamT + BACK - START) / SPACING));
-        const nearestStop = stopTForSlot(nearestSlot);
-        if (Math.abs(targetCamT - nearestStop) <= SETTLE_WINDOW) {
-          targetCamT = nearestStop;
-        }
-      }, 240);
-    };
-
-    const goToSection = (sectionIdx: number) => {
-      clearTimeout(settleTimer);
-      const currentRawSlot = Math.max(0, (camT + BACK - START) / SPACING);
-      const k = Math.max(0, Math.round((currentRawSlot - sectionIdx) / n));
-      const targetSlot = sectionIdx + k * n;
-      targetCamT = stopTForSlot(targetSlot);
-    };
-
-    const stepSection = (dir: 1 | -1) => {
-      clearTimeout(settleTimer);
-      if (targetCamT < START - BACK - 4 && dir === 1) {
-        targetCamT = stopTForSlot(0);
-        return;
-      }
-      const currentSlot = Math.max(0, Math.round((targetCamT + BACK - START) / SPACING));
-      const nextSlot = Math.max(0, currentSlot + dir);
-      targetCamT = stopTForSlot(nextSlot);
-    };
-
-    const launchFromEntry = () => {
-      clearTimeout(settleTimer);
-      targetCamT = stopTForSlot(0);
-    };
-
-    const updateLabels = (nextItems: CorridorItem[]) => {
-      pieces.forEach((pc, idx) => {
-        const itemData = nextItems[idx];
-        if (!itemData) return;
-        drawPanelLabelCanvas(pc.labelCanvas, {
-          title: itemData.title,
-          accentHex: itemData.color,
-          bgPrimaryHex: itemData.bgPrimary,
-          bgSecondaryHex: itemData.bgSecondary,
-          textHex: itemData.textColor,
-          aspect: pc.place.iw / pc.place.ih,
+      const isSoftwareGl = detectSoftwareWebGL();
+      let renderer: WebGLRenderer;
+      try {
+        renderer = new WebGLRenderer({
+          canvas,
+          antialias: !isSoftwareGl,
+          powerPreference: "high-performance",
         });
-        pc.labelTexture.needsUpdate = true;
-      });
-    };
+      } catch {
+        return;
+      }
 
-    api.current = { goToSection, stepSection, launchFromEntry, updateLabels };
+      const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      const scene = new Scene();
+      const camera = new PerspectiveCamera(64, 1, 0.08, 200);
+      const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    if (typeof document !== "undefined" && "fonts" in document) {
-      document.fonts.ready.then(() => {
-        if (!disposed) updateLabels(itemsRef.current);
-      });
-    }
+      // Exact Doomsday obsidian void (#050606)
+      renderer.setClearColor("#050606", 1);
 
-    const afterDraw = (cb: () => void) => {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed || !visible) {
-          if (sync) gl.deleteSync(sync);
-          return;
+      const path = new EndlessTunnelPath(START + n * SPACING + 160);
+
+      // Layer 1: Radiant 360° Doomsday green display-light metallic tunnel with wave motion
+      const tunnel = createArchitecturalTunnelMesh();
+      scene.add(tunnel.mesh);
+
+      // Layer 2: Physical 3D sculpted circular steel rings with glowing Doomsday green rims
+      const ribs = createTunnelRibs();
+      scene.add(ribs.mesh);
+
+      let builtBaseRing = -1;
+      let builtBaseRib = -1;
+
+      const syncRollingGeometry = (curT: number) => {
+        const baseRing = Math.max(0, Math.floor(curT / RING_CELL));
+        if (baseRing !== builtBaseRing) {
+          builtBaseRing = baseRing;
+          updateRollingTunnelMesh(
+            path,
+            baseRing,
+            tunnel.posAttr,
+            tunnel.radAttr,
+            tunnel.tAttr
+          );
         }
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+
+        const baseRib = Math.max(0, Math.floor(curT / RIB_SPACING));
+        if (baseRib !== builtBaseRib) {
+          builtBaseRib = baseRib;
+          updateTunnelRibs(path, baseRib, ribs.posAttr, ribs.radAttr, ribs.tAttr);
         }
       };
-      frameId = window.setTimeout(poll, 5);
-    };
+      syncRollingGeometry(0);
 
-    const tick = (now: number) => {
-      if (disposed || !visible) return;
-      const dt = clamp((now - last) / 1000, 0, 0.05);
-      last = now;
-
-      const still = motionQuery.matches;
-      if (!still) artTime += dt;
-
-      const prevCamT = camT;
-      if (still) {
-        camT = targetCamT;
-      } else {
-        camT += (targetCamT - camT) * (1 - Math.exp(-dt * 5.2));
-      }
-      const instVel = (camT - prevCamT) / Math.max(dt, 1e-4);
-      vel += (instVel - vel) * (1 - Math.exp(-dt * 6.5));
-      const warpEnergy = clamp(Math.abs(vel) / 42, 0, 1);
-
-      const nextAtEntry = camT < 3.2;
-      if (nextAtEntry !== atEntryLocal) {
-        atEntryLocal = nextAtEntry;
-        setAtEntry(nextAtEntry);
-      }
-      const nextShowReplay = camT < 10.5;
-      if (nextShowReplay !== showReplayLocal) {
-        showReplayLocal = nextShowReplay;
-        setShowReplay(nextShowReplay);
-      }
-
-      // Sync rolling endless metallic tunnel & sculpted rings strictly forward (zero back wall!)
-      syncRollingGeometry(camT);
-
-      const yawRate = path.sampleInto(camT, camCenter, camTan, camRight, camUp);
-      camera.position.copy(camCenter);
-
-      const portrait = w / h < 0.85;
-      look.lerp(still ? ZERO : pointer, 1 - Math.exp(-dt * 3.4));
-      path.sampleInto(camT + 11.5, aheadCenter, aheadTan, aheadRight, aheadUp);
-      lookTarget
-        .copy(aheadCenter)
-        .addScaledVector(camRight, look.x * 0.9)
-        .addScaledVector(camUp, look.y * 0.6);
-
-      camera.up.copy(camUp);
-      camera.lookAt(lookTarget);
-
-      const targetRoll = still ? 0 : clamp(-yawRate * 0.78, -0.18, 0.18);
-      roll += (targetRoll - roll) * (1 - Math.exp(-dt * 4.0));
-      camera.rotateZ(roll);
-
-      const baseFov = portrait ? 74 : 64;
-      const targetFov = baseFov + (still ? 0 : warpEnergy * 11);
-      if (Math.abs(camera.fov - targetFov) > 0.02) {
-        camera.fov = targetFov;
-        camera.updateProjectionMatrix();
-      }
-      camera.updateMatrixWorld();
-
-      bx.setFromMatrixColumn(camera.matrixWorld, 0);
-      by.setFromMatrixColumn(camera.matrixWorld, 1);
-      bz.setFromMatrixColumn(camera.matrixWorld, 2);
-      const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
-
-      // Endless square slot tracking & direct scroll-proximity auto-presentation
-      const rawSlot = (camT + BACK - START) / SPACING;
-      const nearestSlot = Math.max(0, Math.round(rawSlot));
-      const nextActiveIdx = ((nearestSlot % n) + n) % n;
-      if (nextActiveIdx !== activeIdxLocal) {
-        activeIdxLocal = nextActiveIdx;
-        setActive(nextActiveIdx);
-        onActiveChangeRef.current?.(nextActiveIdx);
-      }
-
-      let maxK = 0;
-      let bestPresentedIdx: number | null = null;
-      let bestPresentedK = 0;
-
-      pieces.forEach((pc) => {
-        const desiredCycle = Math.max(0, Math.round((rawSlot - pc.index) / n));
-        if (desiredCycle !== pc.cycle) {
-          pc.cycle = desiredCycle;
-          pc.place = placementForSlot(pc.index + desiredCycle * n);
-          writePanelGeometryInPlace(path, pc.place, pc.posAttr, pc.nrmAttr);
+      // Layer 3: Cute Avengers cutouts spaced cleanly along the 7-section endless loop
+      const textureLoader = new TextureLoader();
+      const loadedTextures = new Map<string, Texture>();
+      const getStickerTexture = (src: string) => {
+        let tex = loadedTextures.get(src);
+        if (!tex) {
+          tex = textureLoader.load(src);
+          tex.colorSpace = SRGBColorSpace;
+          tex.minFilter = LinearFilter;
+          tex.magFilter = LinearFilter;
+          loadedTextures.set(src, tex);
         }
+        return tex;
+      };
 
-        const stopT = pc.place.tc - BACK;
-        const dist = Math.abs(camT - stopT);
-        const rawProx = 1 - clamp(dist / PROXIMITY_RANGE, 0, 1);
-        const targetK =
-          camT > START - PROXIMITY_RANGE * 1.4
-            ? smooth(clamp((rawProx - 0.04) / 0.7, 0, 1))
-            : 0;
-
-        if (still) {
-          pc.k = targetK;
-        } else {
-          pc.k += (targetK - pc.k) * (1 - Math.exp(-dt * 9.5));
-        }
-        if (pc.k < 0.002) pc.k = 0;
-
-        if (pc.k > maxK) maxK = pc.k;
-        // Only mark square as arrived in the middle once it has settled cleanly at center screen
-        const arriveThreshold = presentedIdxLocal === pc.index ? 0.84 : 0.91;
-        if (pc.k >= arriveThreshold && pc.k > bestPresentedK) {
-          bestPresentedK = pc.k;
-          bestPresentedIdx = pc.index;
-        }
-      });
-
-      if (bestPresentedIdx !== presentedIdxLocal) {
-        presentedIdxLocal = bestPresentedIdx;
-        setPresentedIndex(bestPresentedIdx);
-      }
-
-      // Update minimal 3 Easter-egg 3D cutouts inside the endless loop
-      const cycleLenT = n * SPACING;
-      stickers.forEach((st) => {
-        const spec = st.spec;
-        const basePos0 = Math.max(14, START + spec.slotOffset * SPACING);
-        const desiredCycle = Math.max(0, Math.round((camT + 22 - basePos0) / cycleLenT));
-        const tWorld = basePos0 + desiredCycle * cycleLenT;
-
-        const dz = tWorld - camT;
-        const inView = dz > 2.4 && dz < 68;
-        st.mesh.visible = inView;
-        if (!inView) return;
-
-        path.sampleInto(tWorld, stCenter, stTan, stRight, stUp);
-        const rad = RADIUS * spec.radiusScale;
-        const c = Math.cos(spec.theta);
-        const sn = Math.sin(spec.theta);
-
-        const bob = still ? 0 : Math.sin(artTime * 2.0 + spec.phase) * 0.18;
-        const sway = still ? 0 : Math.sin(artTime * 1.6 + spec.phase) * 0.12;
-
-        st.mesh.position
-          .copy(stCenter)
-          .addScaledVector(stRight, c * rad)
-          .addScaledVector(stUp, sn * rad + (spec.mode === "hang" ? 0.55 : bob));
-
-        st.mesh.quaternion.copy(camera.quaternion);
+      const stickers: TunnelSticker[] = MINIMAL_TUNNEL_STICKERS.map((spec) => {
+        const wPlane = spec.height * spec.aspect;
+        const geo = new PlaneGeometry(wPlane, spec.height);
         if (spec.mode === "hang") {
-          st.mesh.rotateZ(sway * 1.1);
-        } else {
-          st.mesh.rotateZ(sway * 0.25);
+          geo.translate(0, -spec.height * 0.5, 0);
         }
-
-        const nearFade = smooth(clamp((dz - 2.4) / 5.5, 0, 1));
-        const farFade = 1 - smooth(clamp((dz - 34) / 34, 0, 1));
-        st.mesh.material.opacity = nearFade * farFade * (1 - maxK * 0.88);
+        const mat = new MeshBasicMaterial({
+          map: getStickerTexture(spec.src),
+          transparent: true,
+          alphaTest: 0.08,
+          side: DoubleSide,
+          depthWrite: false,
+        });
+        const mesh = new Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 3;
+        scene.add(mesh);
+        return { spec, mesh };
       });
 
-      // Update tunnel & sculpted ring uniforms
-      tunnel.mat.uniforms.uTime.value = artTime;
-      tunnel.mat.uniforms.uDim.value = maxK * 0.65;
-      tunnel.mat.uniforms.uWarp.value = warpEnergy;
+      // Layer 4: Glowing 3D Organiser Logo Hoardings mounted here and there along the tunnel arch
+      const hoardings: TunnelHoarding[] = TUNNEL_ORGANISER_HOARDINGS.map((spec) => {
+        const built = createOrganiserHoardingTexture(
+          {
+            logoSrc: spec.logoSrc,
+            label: spec.label,
+            accentHex: spec.accentHex,
+          },
+          maxAnisotropy
+        );
+        const geo = new PlaneGeometry(3.45, 1.62);
+        const mat = new MeshBasicMaterial({
+          map: built.texture,
+          transparent: true,
+          opacity: 1,
+          side: DoubleSide,
+          depthWrite: false,
+        });
+        const mesh = new Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 3;
+        scene.add(mesh);
+        return { spec, mesh, texture: built.texture };
+      });
 
-      ribs.mat.uniforms.uDim.value = maxK * 0.65;
+      // Layer 5: 7 endless-cycling 100% SOLID OPAQUE full-bleed Avengers square panels
+      const initialItems = itemsRef.current;
+      const pieces: Piece[] = initialItems.map((itemData, index) => {
+        const place = placementForSlot(index);
+        const color = new Color().setStyle(itemData.color, RAW);
+        const built = createPanelLabelTexture(
+          {
+            id: itemData.id,
+            title: itemData.title,
+            accentHex: itemData.color,
+            bgPrimaryHex: itemData.bgPrimary,
+            bgSecondaryHex: itemData.bgSecondary,
+            textHex: itemData.textColor,
+            imageSrc: itemData.imageSrc,
+            aspect: place.iw / place.ih,
+          },
+          maxAnisotropy
+        );
+        const { geo, posAttr, nrmAttr } = createPanelGeometry(path, place);
+        const mesh = new Mesh(
+          geo,
+          new ShaderMaterial({
+            vertexShader: PANEL_VERTEX,
+            fragmentShader: PANEL_FRAGMENT,
+            side: DoubleSide,
+            transparent: false,
+            depthWrite: true,
+            uniforms: {
+              uDim: { value: 0 },
+              uLabelTex: { value: built.texture },
+              uSize: { value: new Vector2(place.iw, place.ih) },
+              uTint: { value: color },
+              uFlatO: { value: new Vector3() },
+              uFlatX: { value: new Vector3(1, 0, 0) },
+              uFlatY: { value: new Vector3(0, 1, 0) },
+              uK: { value: 0 },
+            },
+          })
+        );
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 2;
+        scene.add(mesh);
 
-      // Update solid opaque colored panel presentation coordinates in camera space
-      pieces.forEach((pc) => {
-        const u = pc.mesh.material.uniforms;
-        const isPeeling = pc.k > 0.004;
-        if (isPeeling) {
-          const [sx, sy, fw, fh] = portrait ? [0, 0.0, 0.84, 0.48] : [0, 0.0, 0.48, 0.56];
-          const { iw, ih } = pc.place;
-          const dist = Math.max(
-            ih / (2 * tanHalfFov * fh),
-            iw / (2 * tanHalfFov * camera.aspect * fw)
-          );
-          u.uFlatO.value
-            .copy(camera.position)
-            .addScaledVector(bz, -dist)
-            .addScaledVector(bx, sx * dist * tanHalfFov * camera.aspect)
-            .addScaledVector(by, sy * dist * tanHalfFov);
-          u.uFlatX.value.copy(bx).addScaledVector(bz, look.x * 0.08).normalize();
-          u.uFlatY.value.copy(by).addScaledVector(bz, look.y * 0.06).normalize();
+        return {
+          index,
+          cycle: 0,
+          place,
+          mesh,
+          posAttr,
+          nrmAttr,
+          color,
+          k: 0,
+          labelTexture: built.texture,
+          labelCanvas: built.canvas,
+        };
+      });
 
-          if (pc.index === bestPresentedIdx) {
-            const halfHeightPct = (ih / (2 * dist * tanHalfFov)) * 50;
-            const centerTopPct = (0.5 - sy * 0.5) * 100;
-            const targetTopPct = clamp(centerTopPct + halfHeightPct * 0.48, 52, 82);
-            if (Math.abs(targetTopPct - exploreTopLocal) > 0.25) {
-              exploreTopLocal = targetTopPct;
-              setSquareExploreTopPct(targetTopPct);
-            }
+      let w = 1;
+      let h = 1;
+      let frameId = 0;
+      let disposed = false;
+      let last = 0;
+      let visible = true;
+      let artTime = 0;
+      let scrollPhase = 0;
+      let waveEnergy = 0;
+
+      let camT = 0;
+      let targetCamT = 0;
+      let vel = 0;
+      let roll = 0;
+      let settleTimer = 0;
+
+      let activeIdxLocal = 0;
+      let presentedIdxLocal: number | null = null;
+      let exploreTopLocal = 68;
+      let atEntryLocal = true;
+      let showReplayLocal = true;
+
+      onAtEntryChangeRef.current?.(true);
+      onShowReplayChangeRef.current?.(true);
+
+      const pointer = new Vector2();
+      const look = new Vector2();
+      const ZERO = new Vector2();
+      const bx = new Vector3();
+      const by = new Vector3();
+      const bz = new Vector3();
+      const camCenter = new Vector3();
+      const camTan = new Vector3();
+      const camRight = new Vector3();
+      const camUp = new Vector3();
+      const aheadCenter = new Vector3();
+      const aheadTan = new Vector3();
+      const aheadRight = new Vector3();
+      const aheadUp = new Vector3();
+      const lookTarget = new Vector3();
+      const stCenter = new Vector3();
+      const stTan = new Vector3();
+      const stRight = new Vector3();
+      const stUp = new Vector3();
+
+      const stopTForSlot = (slot: number) => START + slot * SPACING - BACK;
+
+      const scheduleGentleSettle = () => {
+        clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          if (disposed || targetCamT < START - PROXIMITY_RANGE * 1.2) return;
+          const nearestSlot = Math.max(0, Math.round((targetCamT + BACK - START) / SPACING));
+          const nearestStop = stopTForSlot(nearestSlot);
+          if (Math.abs(targetCamT - nearestStop) <= SETTLE_WINDOW) {
+            targetCamT = nearestStop;
           }
-        }
-        u.uK.value = pc.k;
-        u.uDim.value = isPeeling ? 0 : maxK * 0.72;
-        pc.mesh.renderOrder = isPeeling ? 5 : 2;
-        pc.mesh.material.depthTest = !isPeeling;
-      });
+        }, 240);
+      };
 
-      renderer.render(scene, camera);
-
-      if (isSoftwareGl) {
-        afterDraw(() => tick(performance.now()));
-      } else {
-        frameId = requestAnimationFrame(tick);
-      }
-    };
-
-    const run = () => {
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      if (!visible || disposed) return;
-      last = performance.now();
-      frameId = requestAnimationFrame(tick);
-    };
-
-    const resize = () => {
-      w = Math.max(1, root.clientWidth);
-      h = Math.max(1, root.clientHeight);
-      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, w < 760 ? 1.75 : 2);
-      renderer.setPixelRatio(pr);
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
-      const delta =
-        (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) *
-        (e.deltaMode === 1 ? 16 : 1);
-      e.preventDefault();
-      targetCamT = Math.max(0, targetCamT + delta * 0.034);
-      scheduleGentleSettle();
-    };
-
-    const drag = { id: -1, y: 0, moved: false, dragged: false };
-    const onDown = (e: PointerEvent) => {
-      if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
-      drag.id = e.pointerId;
-      drag.y = e.clientY;
-      drag.moved = drag.dragged = false;
-    };
-
-    const onMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      pointer.set(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -(((e.clientY - rect.top) / rect.height) * 2 - 1)
-      );
-      if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
-      if (drag.id === e.pointerId && e.buttons) {
-        const dy = e.clientY - drag.y;
-        if (!drag.moved && Math.abs(dy) > 5) {
-          drag.moved = true;
-          canvas.setPointerCapture(e.pointerId);
-        }
-        if (!drag.moved) return;
-        targetCamT = Math.max(0, targetCamT - (dy * 42) / Math.max(h, 300));
-        drag.y = e.clientY;
-      }
-    };
-
-    const onUp = (e: PointerEvent) => {
-      if (drag.id !== e.pointerId) return;
-      drag.id = -1;
-      drag.dragged = drag.moved;
-      if (drag.moved) scheduleGentleSettle();
-    };
-
-    const onClick = (e: MouseEvent) => {
-      if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current || drag.dragged) {
-        return;
-      }
-      if (presentedIdxLocal !== null) {
-        const rect = canvas.getBoundingClientRect();
-        const nx = (e.clientX - rect.left) / rect.width;
-        const ny = (e.clientY - rect.top) / rect.height;
-        const inCenterBox = nx > 0.24 && nx < 0.76 && ny > 0.14 && ny < 0.76;
-        if (inCenterBox) {
-          onExploreRef.current(presentedIdxLocal);
-        }
-      }
-    };
-
-    const onLeave = () => {
-      pointer.set(0, 0);
-    };
-
-    const onKey = (e: KeyboardEvent) => {
-      if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
-      const targetEl = e.target as HTMLElement | null;
-      if (
-        targetEl &&
-        (targetEl.tagName === "INPUT" ||
-          targetEl.tagName === "TEXTAREA" ||
-          targetEl.tagName === "SELECT" ||
-          targetEl.isContentEditable)
-      ) {
-        return;
-      }
-      const k = e.key;
-      if (["ArrowDown", "ArrowRight", "PageDown"].includes(k)) {
-        stepSection(1);
-        e.preventDefault();
-      } else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(k)) {
-        stepSection(-1);
-        e.preventDefault();
-      } else if (k === "Home") {
+      const goHome = () => {
         clearTimeout(settleTimer);
         targetCamT = 0;
-        e.preventDefault();
-      } else if (k === "Enter" && presentedIdxLocal !== null) {
-        onExploreRef.current(presentedIdxLocal);
-        e.preventDefault();
-      }
-    };
+      };
 
-    const resizeObserver = new ResizeObserver(resize);
-    resizeObserver.observe(root);
-    const intersection = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+      const goToSection = (sectionIdx: number) => {
+        clearTimeout(settleTimer);
+        const currentRawSlot = Math.max(0, (camT + BACK - START) / SPACING);
+        const k = Math.max(0, Math.round((currentRawSlot - sectionIdx) / n));
+        const targetSlot = sectionIdx + k * n;
+        targetCamT = stopTForSlot(targetSlot);
+      };
+
+      const stepSection = (dir: 1 | -1) => {
+        clearTimeout(settleTimer);
+        if (targetCamT < START - BACK - 4 && dir === 1) {
+          targetCamT = stopTForSlot(0);
+          return;
+        }
+        const currentSlot = Math.max(0, Math.round((targetCamT + BACK - START) / SPACING));
+        const nextSlot = Math.max(0, currentSlot + dir);
+        targetCamT = stopTForSlot(nextSlot);
+      };
+
+      const launchFromEntry = () => {
+        clearTimeout(settleTimer);
+        targetCamT = stopTForSlot(0);
+      };
+
+      const updateLabels = (nextItems: CorridorItem[]) => {
+        pieces.forEach((pc, idx) => {
+          const itemData = nextItems[idx];
+          if (!itemData) return;
+          refreshPanelLabelTexture(pc.labelCanvas, pc.labelTexture, {
+            id: itemData.id,
+            title: itemData.title,
+            accentHex: itemData.color,
+            bgPrimaryHex: itemData.bgPrimary,
+            bgSecondaryHex: itemData.bgSecondary,
+            textHex: itemData.textColor,
+            imageSrc: itemData.imageSrc,
+            aspect: pc.place.iw / pc.place.ih,
+          });
+        });
+      };
+
+      api.current = { goHome, goToSection, stepSection, launchFromEntry, updateLabels };
+
+      if (typeof document !== "undefined" && "fonts" in document) {
+        document.fonts.ready.then(() => {
+          if (!disposed) updateLabels(itemsRef.current);
+        });
+      }
+
+      const afterDraw = (cb: () => void) => {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (disposed || !visible) {
+            if (sync) gl.deleteSync(sync);
+            return;
+          }
+          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (state === gl.UNSIGNALED) {
+            frameId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            frameId = window.setTimeout(cb, 80);
+          }
+        };
+        frameId = window.setTimeout(poll, 5);
+      };
+
+      const tick = (now: number) => {
+        if (disposed || !visible) return;
+        const dt = clamp((now - last) / 1000, 0, 0.05);
+        last = now;
+
+        const still = motionQuery.matches;
+        if (!still) artTime += dt;
+
+        const prevCamT = camT;
+        if (still) {
+          camT = targetCamT;
+        } else {
+          camT += (targetCamT - camT) * (1 - Math.exp(-dt * 5.2));
+        }
+        const instVel = (camT - prevCamT) / Math.max(dt, 1e-4);
+        vel += (instVel - vel) * (1 - Math.exp(-dt * 6.5));
+        const warpEnergy = clamp(Math.abs(vel) / 38, 0, 1);
+
+        // Smooth kinetic wave motion driven directly by scroll velocity + ambient pulse
+        const targetWave = still ? 0 : clamp(Math.abs(vel) / 24, 0, 1);
+        waveEnergy += (targetWave - waveEnergy) * (1 - Math.exp(-dt * 7.2));
+        if (!still) {
+          scrollPhase += vel * dt * 0.45 + dt * 0.65;
+        }
+
+        const nextAtEntry = camT < 3.6;
+        if (nextAtEntry !== atEntryLocal) {
+          atEntryLocal = nextAtEntry;
+          setAtEntry(nextAtEntry);
+          onAtEntryChangeRef.current?.(nextAtEntry);
+        }
+        const nextShowReplay = camT < 11.0;
+        if (nextShowReplay !== showReplayLocal) {
+          showReplayLocal = nextShowReplay;
+          onShowReplayChangeRef.current?.(nextShowReplay);
+        }
+
+        // Sync rolling endless metallic tunnel & sculpted rings strictly forward (zero back wall!)
+        syncRollingGeometry(camT);
+
+        const yawRate = path.sampleInto(camT, camCenter, camTan, camRight, camUp);
+        camera.position.copy(camCenter);
+
+        // Subtle organic wave motion in camera travel while scrolling through the tunnel
+        if (!still && waveEnergy > 0.005) {
+          camera.position
+            .addScaledVector(camUp, Math.sin(scrollPhase * 1.15) * waveEnergy * 0.14)
+            .addScaledVector(camRight, Math.cos(scrollPhase * 0.85) * waveEnergy * 0.09);
+        }
+
+        const portrait = w / h < 0.85;
+        look.lerp(still ? ZERO : pointer, 1 - Math.exp(-dt * 3.4));
+        path.sampleInto(camT + 11.5, aheadCenter, aheadTan, aheadRight, aheadUp);
+        lookTarget
+          .copy(aheadCenter)
+          .addScaledVector(camRight, look.x * 0.9)
+          .addScaledVector(camUp, look.y * 0.6);
+
+        camera.up.copy(camUp);
+        camera.lookAt(lookTarget);
+
+        const waveRoll = still ? 0 : Math.sin(scrollPhase * 0.9) * waveEnergy * 0.032;
+        const targetRoll = still ? 0 : clamp(-yawRate * 0.78 + waveRoll, -0.2, 0.2);
+        roll += (targetRoll - roll) * (1 - Math.exp(-dt * 4.0));
+        camera.rotateZ(roll);
+
+        const baseFov = portrait ? 74 : 64;
+        const targetFov = baseFov + (still ? 0 : warpEnergy * 11);
+        if (Math.abs(camera.fov - targetFov) > 0.02) {
+          camera.fov = targetFov;
+          camera.updateProjectionMatrix();
+        }
+        camera.updateMatrixWorld();
+
+        bx.setFromMatrixColumn(camera.matrixWorld, 0);
+        by.setFromMatrixColumn(camera.matrixWorld, 1);
+        bz.setFromMatrixColumn(camera.matrixWorld, 2);
+        const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
+
+        // Endless square slot tracking & direct scroll-proximity auto-presentation
+        const rawSlot = (camT + BACK - START) / SPACING;
+        const nearestSlot = Math.max(0, Math.round(rawSlot));
+        const nextActiveIdx = ((nearestSlot % n) + n) % n;
+        if (nextActiveIdx !== activeIdxLocal) {
+          activeIdxLocal = nextActiveIdx;
+          setActive(nextActiveIdx);
+          onActiveChangeRef.current?.(nextActiveIdx);
+        }
+
+        let maxK = 0;
+        let bestPresentedIdx: number | null = null;
+        let bestPresentedK = 0;
+
+        pieces.forEach((pc) => {
+          const desiredCycle = Math.max(0, Math.round((rawSlot - pc.index) / n));
+          if (desiredCycle !== pc.cycle) {
+            pc.cycle = desiredCycle;
+            pc.place = placementForSlot(pc.index + desiredCycle * n);
+            writePanelGeometryInPlace(path, pc.place, pc.posAttr, pc.nrmAttr);
+          }
+
+          const stopT = pc.place.tc - BACK;
+          const dist = Math.abs(camT - stopT);
+          const rawProx = 1 - clamp(dist / PROXIMITY_RANGE, 0, 1);
+          const targetK =
+            camT > START - PROXIMITY_RANGE * 1.4
+              ? smooth(clamp((rawProx - 0.04) / 0.7, 0, 1))
+              : 0;
+
+          if (still) {
+            pc.k = targetK;
+          } else {
+            pc.k += (targetK - pc.k) * (1 - Math.exp(-dt * 9.5));
+          }
+          if (pc.k < 0.002) pc.k = 0;
+
+          if (pc.k > maxK) maxK = pc.k;
+          const arriveThreshold = presentedIdxLocal === pc.index ? 0.84 : 0.91;
+          if (pc.k >= arriveThreshold && pc.k > bestPresentedK) {
+            bestPresentedK = pc.k;
+            bestPresentedIdx = pc.index;
+          }
+        });
+
+        if (bestPresentedIdx !== presentedIdxLocal) {
+          presentedIdxLocal = bestPresentedIdx;
+          setPresentedIndex(bestPresentedIdx);
+        }
+
+        // Update cute Avengers cutouts along the endless loop
+        const cycleLenT = n * SPACING;
+        stickers.forEach((st) => {
+          const spec = st.spec;
+          const basePos0 = Math.max(14, START + spec.slotOffset * SPACING);
+          const desiredCycle = Math.max(0, Math.round((camT + 22 - basePos0) / cycleLenT));
+          const tWorld = basePos0 + desiredCycle * cycleLenT;
+
+          const dz = tWorld - camT;
+          const inView = dz > 2.4 && dz < 68;
+          st.mesh.visible = inView;
+          if (!inView) return;
+
+          path.sampleInto(tWorld, stCenter, stTan, stRight, stUp);
+          const rad = RADIUS * spec.radiusScale;
+          const c = Math.cos(spec.theta);
+          const sn = Math.sin(spec.theta);
+
+          const bob = still ? 0 : Math.sin(artTime * 2.0 + spec.phase) * 0.16;
+          const sway = still ? 0 : Math.sin(artTime * 1.6 + spec.phase) * 0.11;
+
+          st.mesh.position
+            .copy(stCenter)
+            .addScaledVector(stRight, c * rad)
+            .addScaledVector(stUp, sn * rad + (spec.mode === "hang" ? 0.55 : bob));
+
+          st.mesh.quaternion.copy(camera.quaternion);
+          if (spec.mode === "hang") {
+            st.mesh.rotateZ(sway * 1.1);
+          } else {
+            st.mesh.rotateZ(sway * 0.25);
+          }
+
+          const nearFade = smooth(clamp((dz - 2.4) / 5.5, 0, 1));
+          const farFade = 1 - smooth(clamp((dz - 34) / 34, 0, 1));
+          st.mesh.material.opacity = nearFade * farFade * (1 - maxK * 0.9);
+        });
+
+        // Update glowing 3D Organiser Hoardings mounted here and there along the upper tunnel walls
+        hoardings.forEach((hd) => {
+          const spec = hd.spec;
+          const basePos0 = Math.max(15.5, START + spec.slotOffset * SPACING);
+          const desiredCycle = Math.max(0, Math.round((camT + 26 - basePos0) / cycleLenT));
+          const tWorld = basePos0 + desiredCycle * cycleLenT;
+
+          const dz = tWorld - camT;
+          const inView = dz > 3.2 && dz < 76;
+          hd.mesh.visible = inView;
+          if (!inView) return;
+
+          path.sampleInto(tWorld, stCenter, stTan, stRight, stUp);
+          const rad = RADIUS * spec.radiusScale;
+          const c = Math.cos(spec.theta);
+          const sn = Math.sin(spec.theta);
+          const hover = still ? 0 : Math.sin(artTime * 1.4 + spec.phase) * 0.08;
+
+          hd.mesh.position
+            .copy(stCenter)
+            .addScaledVector(stRight, c * rad)
+            .addScaledVector(stUp, sn * rad + hover);
+
+          hd.mesh.quaternion.copy(camera.quaternion);
+
+          const nearFade = smooth(clamp((dz - 3.2) / 6.0, 0, 1));
+          const farFade = 1 - smooth(clamp((dz - 42) / 34, 0, 1));
+          // Keep hoardings crisp while traveling; gently fade when a section square takes center stage
+          hd.mesh.material.opacity = nearFade * farFade * (1 - maxK * 0.94);
+        });
+
+        // Update radiant wave-motion tunnel & sculpted ring uniforms
+        tunnel.mat.uniforms.uTime.value = artTime;
+        tunnel.mat.uniforms.uDim.value = maxK * 0.65;
+        tunnel.mat.uniforms.uWarp.value = warpEnergy;
+        tunnel.mat.uniforms.uWave.value = waveEnergy;
+        tunnel.mat.uniforms.uScrollPhase.value = scrollPhase;
+
+        ribs.mat.uniforms.uDim.value = maxK * 0.65;
+        ribs.mat.uniforms.uTime.value = artTime;
+        ribs.mat.uniforms.uWave.value = waveEnergy;
+        ribs.mat.uniforms.uScrollPhase.value = scrollPhase;
+
+        // Update 100% solid opaque full-bleed panel presentation coordinates in camera space
+        pieces.forEach((pc) => {
+          const u = pc.mesh.material.uniforms;
+          const isPeeling = pc.k > 0.004;
+          if (isPeeling) {
+            const [sx, sy, fw, fh] = portrait ? [0, -0.02, 0.84, 0.48] : [0, -0.02, 0.48, 0.56];
+            const { iw, ih } = pc.place;
+            const dist = Math.max(
+              ih / (2 * tanHalfFov * fh),
+              iw / (2 * tanHalfFov * camera.aspect * fw)
+            );
+            u.uFlatO.value
+              .copy(camera.position)
+              .addScaledVector(bz, -dist)
+              .addScaledVector(bx, sx * dist * tanHalfFov * camera.aspect)
+              .addScaledVector(by, sy * dist * tanHalfFov);
+            u.uFlatX.value.copy(bx).addScaledVector(bz, look.x * 0.08).normalize();
+            u.uFlatY.value.copy(by).addScaledVector(bz, look.y * 0.06).normalize();
+
+            if (pc.index === bestPresentedIdx) {
+              const halfHeightPct = (ih / (2 * dist * tanHalfFov)) * 50;
+              const centerTopPct = (0.5 - sy * 0.5) * 100;
+              // Sits cleanly inside the lower pedestal of the full-bleed Avengers square beneath the title
+              const targetTopPct = clamp(centerTopPct + halfHeightPct * 0.72, 60, 86);
+              if (Math.abs(targetTopPct - exploreTopLocal) > 0.25) {
+                exploreTopLocal = targetTopPct;
+                setSquareExploreTopPct(targetTopPct);
+              }
+            }
+          }
+          u.uK.value = pc.k;
+          u.uDim.value = isPeeling ? 0 : maxK * 0.72;
+          pc.mesh.renderOrder = isPeeling ? 5 : 2;
+          pc.mesh.material.depthTest = !isPeeling;
+        });
+
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) {
+          afterDraw(() => tick(performance.now()));
+        } else {
+          frameId = requestAnimationFrame(tick);
+        }
+      };
+
+      const run = () => {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        if (!visible || disposed) return;
+        last = performance.now();
+        frameId = requestAnimationFrame(tick);
+      };
+
+      const resize = () => {
+        w = Math.max(1, root.clientWidth);
+        h = Math.max(1, root.clientHeight);
+        const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, w < 760 ? 1.75 : 2);
+        renderer.setPixelRatio(pr);
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      };
+
+      const onWheel = (e: WheelEvent) => {
+        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        const delta =
+          (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) *
+          (e.deltaMode === 1 ? 16 : 1);
+        e.preventDefault();
+        targetCamT = Math.max(0, targetCamT + delta * 0.034);
+        scheduleGentleSettle();
+      };
+
+      const drag = { id: -1, y: 0, moved: false };
+      const onDown = (e: PointerEvent) => {
+        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        drag.id = e.pointerId;
+        drag.y = e.clientY;
+        drag.moved = false;
+      };
+
+      const onMove = (e: PointerEvent) => {
+        const rect = canvas.getBoundingClientRect();
+        pointer.set(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -(((e.clientY - rect.top) / rect.height) * 2 - 1)
+        );
+        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        if (drag.id === e.pointerId && e.buttons) {
+          const dy = e.clientY - drag.y;
+          if (!drag.moved && Math.abs(dy) > 5) {
+            drag.moved = true;
+            canvas.setPointerCapture(e.pointerId);
+          }
+          if (!drag.moved) return;
+          targetCamT = Math.max(0, targetCamT - (dy * 42) / Math.max(h, 300));
+          drag.y = e.clientY;
+        }
+      };
+
+      const onUp = (e: PointerEvent) => {
+        if (drag.id !== e.pointerId) return;
+        drag.id = -1;
+        if (drag.moved) scheduleGentleSettle();
+      };
+
+      const onLeave = () => {
+        pointer.set(0, 0);
+      };
+
+      const onKey = (e: KeyboardEvent) => {
+        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        const targetEl = e.target as HTMLElement | null;
+        if (
+          targetEl &&
+          (targetEl.tagName === "INPUT" ||
+            targetEl.tagName === "TEXTAREA" ||
+            targetEl.tagName === "SELECT" ||
+            targetEl.isContentEditable)
+        ) {
+          return;
+        }
+        const k = e.key;
+        if (["ArrowDown", "ArrowRight", "PageDown"].includes(k)) {
+          stepSection(1);
+          e.preventDefault();
+        } else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(k)) {
+          stepSection(-1);
+          e.preventDefault();
+        } else if (k === "Home") {
+          goHome();
+          e.preventDefault();
+        }
+      };
+
+      const resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(root);
+      const intersection = new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        run();
+      });
+      intersection.observe(root);
+      root.addEventListener("wheel", onWheel, { passive: false });
+      window.addEventListener("keydown", onKey);
+      canvas.addEventListener("pointerdown", onDown);
+      canvas.addEventListener("pointermove", onMove);
+      canvas.addEventListener("pointerup", onUp);
+      canvas.addEventListener("pointercancel", onUp);
+      canvas.addEventListener("pointerleave", onLeave);
+
+      resize();
+      if (!isSoftwareGl) {
+        renderer.compile(scene, camera);
+      }
       run();
-    });
-    intersection.observe(root);
-    root.addEventListener("wheel", onWheel, { passive: false });
-    window.addEventListener("keydown", onKey);
-    canvas.addEventListener("pointerdown", onDown);
-    canvas.addEventListener("pointermove", onMove);
-    canvas.addEventListener("pointerup", onUp);
-    canvas.addEventListener("pointercancel", onUp);
-    canvas.addEventListener("pointerleave", onLeave);
-    canvas.addEventListener("click", onClick);
 
-    resize();
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-    run();
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        clearTimeout(settleTimer);
+        api.current = null;
+        resizeObserver.disconnect();
+        intersection.disconnect();
+        root.removeEventListener("wheel", onWheel);
+        window.removeEventListener("keydown", onKey);
+        canvas.removeEventListener("pointerdown", onDown);
+        canvas.removeEventListener("pointermove", onMove);
+        canvas.removeEventListener("pointerup", onUp);
+        canvas.removeEventListener("pointercancel", onUp);
+        canvas.removeEventListener("pointerleave", onLeave);
+        tunnel.mesh.geometry.dispose();
+        tunnel.mat.dispose();
+        ribs.mesh.geometry.dispose();
+        ribs.mat.dispose();
+        for (const st of stickers) {
+          st.mesh.geometry.dispose();
+          st.mesh.material.dispose();
+        }
+        for (const hd of hoardings) {
+          hd.texture.dispose();
+          hd.mesh.geometry.dispose();
+          hd.mesh.material.dispose();
+        }
+        loadedTextures.forEach((tex) => tex.dispose());
+        for (const pc of pieces) {
+          pc.labelTexture.dispose();
+          pc.mesh.geometry.dispose();
+          pc.mesh.material.dispose();
+        }
+        renderer.dispose();
+      };
+    }, [n]);
 
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      clearTimeout(settleTimer);
-      api.current = null;
-      resizeObserver.disconnect();
-      intersection.disconnect();
-      root.removeEventListener("wheel", onWheel);
-      window.removeEventListener("keydown", onKey);
-      canvas.removeEventListener("pointerdown", onDown);
-      canvas.removeEventListener("pointermove", onMove);
-      canvas.removeEventListener("pointerup", onUp);
-      canvas.removeEventListener("pointercancel", onUp);
-      canvas.removeEventListener("pointerleave", onLeave);
-      canvas.removeEventListener("click", onClick);
-      tunnel.mesh.geometry.dispose();
-      tunnel.mat.dispose();
-      ribs.mesh.geometry.dispose();
-      ribs.mat.dispose();
-      for (const st of stickers) {
-        st.mesh.geometry.dispose();
-        st.mesh.material.dispose();
-      }
-      loadedTextures.forEach((tex) => tex.dispose());
-      for (const pc of pieces) {
-        pc.labelTexture.dispose();
-        pc.mesh.geometry.dispose();
-        pc.mesh.material.dispose();
-      }
-      renderer.dispose();
-    };
-  }, [n]);
+    const currentIdx = presentedIndex ?? active;
+    const item = items[currentIdx];
+    if (!item) return null;
 
-  const currentIdx = presentedIndex ?? active;
-  const item = items[currentIdx];
-  if (!item) return null;
-
-  return (
-    <MotionConfig reducedMotion="user">
-      <div
-        ref={rootRef}
-        data-slot="gallery-corridor"
-        tabIndex={0}
-        role="group"
-        aria-roledescription="carousel"
-        aria-label={`Endless looping metallic 3D tunnel illuminated by 360-degree Doomsday green display lights with ${n} solid colored side sections. Scroll to travel through the loop; each square appears automatically on screen with an Explore button.`}
-        className={cn(
-          "@container relative isolate overflow-hidden bg-[#050606] text-[#DBD8CC] outline-none select-none touch-none",
-          entered && presentedIndex !== null && "cursor-pointer",
-          className
-        )}
-        {...props}
-      >
-        <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 block size-full" />
-
-        {/* TOP-RIGHT REPLAY INTRO OPTION AT THE STARTING OF THE TUNNEL */}
-        <AnimatePresence>
-          {entered && showReplay && !isExploring && onReplayIntro && (
-            <motion.button
-              key="tunnel-replay-intro"
-              type="button"
-              onClick={onReplayIntro}
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.35 }}
-              className="fixed top-6 right-6 z-20 inline-flex cursor-pointer items-center gap-2 border border-[#38A88E]/55 bg-[#050606]/85 px-4 py-2 font-sans text-[11px] font-medium tracking-[0.22em] text-[#DBD8CC] uppercase transition-colors hover:border-[#41D54B] hover:bg-[#41D54B] hover:text-[#050606] sm:top-9 sm:right-9"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>REPLAY INTRO</span>
-            </motion.button>
+    return (
+      <MotionConfig reducedMotion="user">
+        <div
+          ref={rootRef}
+          data-slot="gallery-corridor"
+          tabIndex={0}
+          role="group"
+          aria-roledescription="carousel"
+          aria-label={`Endless glowing Doomsday green 3D wave tunnel with ${n} opaque full-bleed Avengers section squares and organiser hoardings. Scroll to travel through the loop; click EXPLORE on any centered square to enter.`}
+          className={cn(
+            "@container relative isolate overflow-hidden bg-[#050606] text-[#DBD8CC] outline-none select-none touch-none",
+            className
           )}
-        </AnimatePresence>
+          {...props}
+        >
+          <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 block size-full" />
 
-        {/* SCROLL TO ENTER CUE AT THE ENTRY OF THE TUNNEL */}
-        <AnimatePresence>
-          {entered && atEntry && !isExploring && (
-            <motion.button
-              key="scroll-to-enter"
-              type="button"
-              onClick={() => api.current?.launchFromEntry()}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed bottom-10 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center gap-2.5 text-[#DBD8CC] transition-colors hover:text-[#41D54B] sm:bottom-12"
-            >
-              <span className="font-sans text-[11px] font-semibold tracking-[0.3em] uppercase [text-shadow:0_0_20px_rgba(65,213,75,0.85)]">
-                SCROLL TO ENTER
-              </span>
-              <motion.span
-                aria-hidden="true"
-                animate={{ y: [0, 5, 0] }}
-                transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                className="text-[#41D54B]"
-              >
-                <ChevronDown className="h-4 w-4" />
-              </motion.span>
-            </motion.button>
-          )}
-        </AnimatePresence>
-
-        {/* LARGE FORMAL SECTION HEADING ONLY (Shown cleanly while cruising between squares) */}
-        {entered && !atEntry && (
-          <div
-            aria-live="polite"
-            className={cn(
-              "pointer-events-none absolute inset-x-0 bottom-0 z-10 p-6 transition-opacity duration-300 sm:p-10 lg:p-12",
-              (presentedIndex !== null || isExploring) && "opacity-0"
-            )}
-          >
-            <AnimatePresence mode="popLayout" initial={false}>
+          {/* TUNNEL ENTRY OFFICIAL COLLEGE HEADER + "WELCOMES YOU TO IGNITE'S DOOMSDAY" + ORGANISER PARTNERS */}
+          <AnimatePresence>
+            {entered && atEntry && !isExploring && (
               <motion.div
-                key={active}
-                initial={{ opacity: 0, y: 20, filter: "blur(6px)" }}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                exit={{ opacity: 0, y: -12, filter: "blur(4px)" }}
-                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                className="max-w-2xl"
+                key="tunnel-entry-welcome"
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -16 }}
+                transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none fixed inset-x-0 top-16 bottom-6 z-20 flex flex-col items-center justify-between px-4 py-4 sm:top-20 sm:bottom-8 sm:px-8 sm:py-5"
               >
-                <h2 className="font-display text-[clamp(2.2rem,5.8cqi,4.65rem)] leading-[1.02] font-semibold tracking-tight text-[#DBD8CC] [text-shadow:0_4px_32px_rgba(5,6,6,0.95),0_0_28px_rgba(65,213,75,0.42)]">
-                  {item.title}
-                </h2>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-        )}
+                {/* TOP: Official College & PESNEXT Header Banner */}
+                <div className="w-full max-w-[820px] border border-[#07C894]/40 bg-[#FFFFFF] px-3 py-2 shadow-[0_14px_42px_rgba(0,0,0,0.82),0_0_28px_rgba(65,213,75,0.22)] sm:px-5 sm:py-2.5">
+                  <img
+                    src="/assets/cutouts/college_header.png"
+                    alt="P.E.S. College of Engineering, Mandya · PESNEXT Innovation & Incubation Centre"
+                    draggable={false}
+                    className="mx-auto max-h-14 w-auto object-contain sm:max-h-20 md:max-h-24"
+                  />
+                </div>
 
-        {/* ON-SQUARE EXPLORE BUTTON: Appears strictly ON the centered square after it arrives in the middle */}
-        <AnimatePresence>
-          {entered && presentedIndex !== null && !isExploring && (
-            <motion.div
-              key={`explore-on-square-${presentedIndex}`}
-              initial={{ opacity: 0, scale: 0.9, y: 6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.92, y: 4 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              style={{ top: `${squareExploreTopPct.toFixed(2)}%` }}
-              className="pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
-            >
-              <button
-                type="button"
-                onClick={() => onExploreSection(presentedIndex)}
-                className="pointer-events-auto group inline-flex cursor-pointer items-center gap-3 border-2 border-[#41D54B] bg-[#050606]/92 px-8 py-3 font-sans text-xs font-semibold tracking-[0.28em] text-[#DBD8CC] uppercase shadow-[0_8px_28px_rgba(5,6,6,0.72),0_0_24px_rgba(65,213,75,0.35)] transition-all duration-250 hover:bg-[#41D54B] hover:text-[#050606] hover:shadow-[0_10px_32px_rgba(65,213,75,0.65)] sm:px-10 sm:py-3.5 sm:text-[13px]"
-              >
-                <span>EXPLORE</span>
-                <ArrowRight
-                  className="h-4 w-4 transition-transform duration-250 group-hover:translate-x-1"
-                  aria-hidden="true"
-                />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                {/* CENTER: Monumental Welcome Statement */}
+                <div className="my-auto flex flex-col items-center text-center">
+                  <p className="font-sans text-[11px] font-semibold tracking-[0.38em] text-[#B07D37] uppercase [text-shadow:0_2px_14px_rgba(0,0,0,0.95)] sm:text-xs">
+                    WELCOMES YOU TO
+                  </p>
+                  <h1 className="mt-2 font-display text-4xl font-bold tracking-[0.06em] text-[#DBD8CC] uppercase [text-shadow:0_4px_24px_rgba(0,0,0,0.95),0_0_34px_rgba(65,213,75,0.45)] sm:text-6xl md:text-7xl">
+                    IGNITE&apos;S <span className="text-[#41D54B]">DOOMSDAY</span>
+                  </h1>
+                  <p className="mt-3 font-mono text-[11px] tracking-[0.22em] text-[#DBD8CC]/85 uppercase [text-shadow:0_2px_12px_rgba(0,0,0,0.95)] sm:text-xs">
+                    14 DECEMBER 2026 &nbsp;·&nbsp; AICTE IDEA LAB, PESCE, MANDYA
+                  </p>
 
-        {/* MINIMAL RIGHT-EDGE DOOMSDAY PALETTE HAIRLINE TICKS FOR DIRECT SECTION JUMP */}
-        {entered && !isExploring && (
-          <nav
-            aria-label="Tunnel sections"
-            className="fixed top-1/2 right-4 z-20 hidden -translate-y-1/2 flex-col items-end gap-3 sm:right-6 md:flex"
-          >
-            {items.map((sec, idx) => {
-              const isCurrent = idx === currentIdx && !atEntry;
-              return (
+                  {/* Official Organisers & Partners Highlight Strip */}
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3 border border-[#71826A]/35 bg-[#050606]/82 px-4 py-2.5 sm:gap-5 sm:px-6">
+                    {ORGANISER_PARTNERS.map((partner) => (
+                      <div
+                        key={partner.id}
+                        className="flex items-center"
+                        title={`${partner.name} — ${partner.subtitle}`}
+                      >
+                        <img
+                          src={partner.logoSrc}
+                          alt={partner.name}
+                          draggable={false}
+                          className="h-6 w-auto max-w-[92px] object-contain opacity-95 sm:h-7 sm:max-w-[110px]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* BOTTOM: SCROLL TO ENTER CTA */}
                 <button
-                  key={sec.id}
                   type="button"
-                  onClick={() => api.current?.goToSection(idx)}
-                  aria-label={`Travel to ${sec.title}`}
-                  title={sec.title}
-                  className="group flex cursor-pointer items-center py-1 pl-3"
+                  onClick={() => api.current?.launchFromEntry()}
+                  className="pointer-events-auto flex cursor-pointer flex-col items-center gap-1.5 text-[#DBD8CC] transition-colors hover:text-[#41D54B]"
                 >
-                  <span
-                    className={cn(
-                      "block h-px transition-all duration-300",
-                      isCurrent
-                        ? "w-7 bg-[#41D54B] shadow-[0_0_12px_rgba(65,213,75,0.9)]"
-                        : "w-3 bg-[#71826A]/55 group-hover:w-5 group-hover:bg-[#B07D37]"
-                    )}
+                  <span className="font-sans text-[11px] font-semibold tracking-[0.32em] uppercase [text-shadow:0_0_20px_rgba(65,213,75,0.85)]">
+                    SCROLL TO ENTER
+                  </span>
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ y: [0, 5, 0] }}
+                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+                    className="text-[#41D54B]"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </motion.span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* ON-SQUARE EXPLORE BUTTON: Strictly the ONLY way to enter inside a centered square */}
+          <AnimatePresence>
+            {entered && presentedIndex !== null && !isExploring && (
+              <motion.div
+                key={`explore-on-square-${presentedIndex}`}
+                initial={{ opacity: 0, scale: 0.9, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.92, y: 4 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                style={{ top: `${squareExploreTopPct.toFixed(2)}%` }}
+                className="pointer-events-none fixed left-1/2 z-20 -translate-x-1/2 -translate-y-1/2"
+              >
+                <button
+                  type="button"
+                  onClick={() => onExploreSection(presentedIndex)}
+                  className="pointer-events-auto group inline-flex cursor-pointer items-center gap-2.5 border-2 border-[#41D54B] bg-[#050606]/94 px-7 py-2.5 font-sans text-xs font-semibold tracking-[0.28em] text-[#DBD8CC] uppercase shadow-[0_8px_28px_rgba(5,6,6,0.78),0_0_24px_rgba(65,213,75,0.42)] transition-all duration-250 hover:bg-[#41D54B] hover:text-[#050606] hover:shadow-[0_10px_32px_rgba(65,213,75,0.72)] sm:px-9 sm:py-3 sm:text-[13px]"
+                >
+                  <span>EXPLORE</span>
+                  <ArrowRight
+                    className="h-4 w-4 transition-transform duration-250 group-hover:translate-x-1"
+                    aria-hidden="true"
                   />
                 </button>
-              );
-            })}
-          </nav>
-        )}
-      </div>
-    </MotionConfig>
-  );
-}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* MINIMAL RIGHT-EDGE DOOMSDAY PALETTE HAIRLINE TICKS FOR DIRECT SECTION JUMP */}
+          {entered && !isExploring && (
+            <nav
+              aria-label="Tunnel sections"
+              className="fixed top-1/2 right-4 z-20 hidden -translate-y-1/2 flex-col items-end gap-3 sm:right-6 md:flex"
+            >
+              {items.map((sec, idx) => {
+                const isCurrent = idx === currentIdx && !atEntry;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => api.current?.goToSection(idx)}
+                    aria-label={`Travel to ${sec.title}`}
+                    title={sec.title}
+                    className="group flex cursor-pointer items-center py-1 pl-3"
+                  >
+                    <span
+                      className={cn(
+                        "block h-px transition-all duration-300",
+                        isCurrent
+                          ? "w-7 bg-[#41D54B] shadow-[0_0_12px_rgba(65,213,75,0.9)]"
+                          : "w-3 bg-[#71826A]/55 group-hover:w-5 group-hover:bg-[#B07D37]"
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+        </div>
+      </MotionConfig>
+    );
+  }
+);

@@ -1,4 +1,4 @@
-import {
+import React, {
   forwardRef,
   useCallback,
   useEffect,
@@ -6,16 +6,18 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { HeadphoneOff, Headphones } from 'lucide-react';
 
 export interface BackgroundAudioHandle {
   playFromGesture: () => void;
+  toggleAudio: () => void;
 }
 
 interface BackgroundAudioProps {
   /** Pause the background soundtrack while the intro video is actively playing */
   isSuspended: boolean;
+  /** Report live sound active state upward so top-bar Headphones icon buttons stay in sync */
+  onActiveChange?: (isActive: boolean) => void;
 }
 
 const AUDIO_SRC = '/assets/aistudio/audio_theme_b4e5860e.mpeg';
@@ -32,8 +34,37 @@ function loadAudioPreference(): boolean {
   return true;
 }
 
+/**
+ * Reusable architectural Headphones Audio ON/OFF icon button in the Doomsday palette.
+ * Placed cleanly in the top bar of the entrance gate, tunnel, and section overlays.
+ */
+export const AudioHeadphonesButton: React.FC<{
+  active: boolean;
+  onToggle: () => void;
+  className?: string;
+}> = ({ active, onToggle, className = '' }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-pressed={active}
+    aria-label={active ? 'Turn website audio off' : 'Turn website audio on'}
+    title={active ? 'Audio On — Click to Mute' : 'Audio Off — Click to Enable'}
+    className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border transition-all duration-200 sm:h-9 sm:w-9 ${
+      active
+        ? 'border-[#07C894]/80 bg-[#07C894]/12 text-[#07C894] shadow-[0_0_16px_rgba(7,200,148,0.28)] hover:border-[#41D54B] hover:bg-[#07C894] hover:text-[#050606]'
+        : 'border-[#DBD8CC]/30 bg-[#050606]/80 text-[#DBD8CC]/65 hover:border-[#07C894]/70 hover:text-[#DBD8CC]'
+    } ${className}`}
+  >
+    {active ? (
+      <Headphones className="h-4 w-4" aria-hidden="true" />
+    ) : (
+      <HeadphoneOff className="h-4 w-4" aria-hidden="true" />
+    )}
+  </button>
+);
+
 export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudioProps>(
-  function BackgroundAudio({ isSuspended }, ref) {
+  function BackgroundAudio({ isSuspended, onActiveChange }, ref) {
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const [audioEnabled, setAudioEnabled] = useState<boolean>(loadAudioPreference);
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -42,6 +73,14 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
     audioEnabledRef.current = audioEnabled;
     const isSuspendedRef = useRef(isSuspended);
     isSuspendedRef.current = isSuspended;
+    const onActiveChangeRef = useRef(onActiveChange);
+    onActiveChangeRef.current = onActiveChange;
+
+    const activeSound = audioEnabled && isPlaying;
+
+    useEffect(() => {
+      onActiveChangeRef.current?.(activeSound);
+    }, [activeSound]);
 
     const attemptPlay = useCallback(() => {
       const audio = audioRef.current;
@@ -58,6 +97,28 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
             setIsPlaying(false);
           });
       }
+    }, []);
+
+    const toggleAudio = useCallback(() => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      if (audioEnabledRef.current && !audio.paused) {
+        audio.pause();
+        setAudioEnabled(false);
+        audioEnabledRef.current = false;
+        setIsPlaying(false);
+        return;
+      }
+
+      setAudioEnabled(true);
+      audioEnabledRef.current = true;
+      audio.loop = true;
+      audio.volume = 0.65;
+      audio
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
     }, []);
 
     useImperativeHandle(
@@ -78,11 +139,11 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
             .then(() => setIsPlaying(true))
             .catch(() => setIsPlaying(false));
         },
+        toggleAudio,
       }),
-      []
+      [toggleAudio]
     );
 
-    // Persist user's audio on/off preference
     useEffect(() => {
       try {
         window.localStorage.setItem(AUDIO_PREF_KEY, String(audioEnabled));
@@ -91,7 +152,6 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
       }
     }, [audioEnabled]);
 
-    // Synchronize playback with suspended state (intro video) and audioEnabled toggle
     useEffect(() => {
       const audio = audioRef.current;
       if (!audio) return;
@@ -105,7 +165,6 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
       attemptPlay();
     }, [isSuspended, audioEnabled, attemptPlay]);
 
-    // If browser autoplay policy blocked initial playback, unlock on the very next interaction
     useEffect(() => {
       if (isSuspended || !audioEnabled || isPlaying) return;
 
@@ -126,29 +185,6 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
       };
     }, [isSuspended, audioEnabled, isPlaying, attemptPlay]);
 
-    const handleToggleAudio = () => {
-      const audio = audioRef.current;
-      if (!audio) return;
-
-      // If audio is enabled and actively playing -> turn OFF
-      if (audioEnabled && !audio.paused) {
-        audio.pause();
-        setAudioEnabled(false);
-        setIsPlaying(false);
-        return;
-      }
-
-      // Otherwise turn ON and start looping immediately inside click gesture
-      setAudioEnabled(true);
-      audioEnabledRef.current = true;
-      audio.loop = true;
-      audio.volume = 0.65;
-      audio
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
-    };
-
     const handleEndedFallback = () => {
       const audio = audioRef.current;
       if (!audio || isSuspendedRef.current || !audioEnabledRef.current) return;
@@ -156,53 +192,16 @@ export const BackgroundAudio = forwardRef<BackgroundAudioHandle, BackgroundAudio
       audio.play().catch(() => {});
     };
 
-    const activeSound = audioEnabled && isPlaying;
-
     return (
-      <>
-        <audio
-          ref={audioRef}
-          src={AUDIO_SRC}
-          loop
-          preload="auto"
-          onPlay={() => setIsPlaying(true)}
-          onPause={() => setIsPlaying(false)}
-          onEnded={handleEndedFallback}
-        />
-
-        <AnimatePresence>
-          {!isSuspended && (
-            <motion.button
-              key="website-audio-toggle"
-              type="button"
-              onClick={handleToggleAudio}
-              aria-pressed={activeSound}
-              aria-label={activeSound ? 'Turn website audio off' : 'Turn website audio on'}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-              className={`group fixed right-6 bottom-6 z-[60] inline-flex cursor-pointer items-center gap-2 border px-4 py-2 font-sans text-[11px] font-semibold tracking-[0.22em] uppercase transition-colors sm:right-9 sm:bottom-9 ${
-                activeSound
-                  ? 'border-[#41D54B]/70 bg-[#152416]/95 text-[#DBD8CC] shadow-[0_0_24px_rgba(65,213,75,0.28)] hover:border-[#41D54B] hover:bg-[#41D54B] hover:text-[#050606]'
-                  : 'border-[#71826A]/55 bg-[#050606]/90 text-[#DBD8CC]/80 hover:border-[#38A88E] hover:bg-[#152416] hover:text-[#DBD8CC]'
-              }`}
-            >
-              {activeSound ? (
-                <>
-                  <Volume2 className="h-3.5 w-3.5 text-[#41D54B] group-hover:text-[#050606]" aria-hidden="true" />
-                  <span>AUDIO ON</span>
-                </>
-              ) : (
-                <>
-                  <VolumeX className="h-3.5 w-3.5 text-[#71826A]" aria-hidden="true" />
-                  <span>AUDIO OFF</span>
-                </>
-              )}
-            </motion.button>
-          )}
-        </AnimatePresence>
-      </>
+      <audio
+        ref={audioRef}
+        src={AUDIO_SRC}
+        loop
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onEnded={handleEndedFallback}
+      />
     );
   }
 );
