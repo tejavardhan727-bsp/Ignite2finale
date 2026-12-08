@@ -1,0 +1,6 @@
+{
+  "name": "IGNITE 2.0 – Finalist Portal",
+  "description": "Exclusive interactive finalist participant portal for the IGNITE 2.0 competition, anchored by an interactive 3D Gallery Corridor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
