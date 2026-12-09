@@ -57,7 +57,7 @@ export const SectionOverlay: React.FC<SectionOverlayProps> = ({
       ? allSections[currentIdx + 1]
       : null;
 
-  const isTransparentTimeline = activeSection?.id === 'event-timeline';
+  const isJarvisTimeline = activeSection?.id === 'event-timeline';
 
   return (
     <AnimatePresence>
@@ -71,96 +71,98 @@ export const SectionOverlay: React.FC<SectionOverlayProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`${activeSection.index}. ${activeSection.title}`}
+          // Event Timeline uses pure deep obsidian backdrop (NO tunnel visible behind it!) with spinning redesigned J.A.R.V.I.S. core
           className={`fixed inset-x-0 top-14 bottom-0 z-50 flex flex-col text-[#DBD8CC] sm:top-16 ${
-            isTransparentTimeline ? 'bg-[#050606]/58' : 'bg-[#050606]/95'
+            isJarvisTimeline ? 'bg-[#040505]' : 'bg-[#050606]/96'
           }`}
         >
-          {/* SPINNING GOLDEN J.A.R.V.I.S. HOLOGRAM BEHIND TRANSPARENT EVENT TIMELINE */}
-          {isTransparentTimeline && (
+          {/* PURE DARK BACKGROUND + PERFECTLY CIRCULAR BACKGROUND-LESS J.A.R.V.I.S. HOLOGRAM FOR EVENT TIMELINE */}
+          {isJarvisTimeline && (
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed inset-x-0 top-14 bottom-0 z-0 flex items-center justify-center overflow-hidden sm:top-16"
+              className="pointer-events-none fixed inset-x-0 top-14 bottom-0 z-0 flex items-center justify-center overflow-hidden bg-[#040505] sm:top-16"
             >
-              {/* Subtle golden-emerald ambient aura */}
+              {/* Subtle Deep Golden-Obsidian Radial Vignette */}
               <div
-                className="absolute h-[760px] w-[760px] rounded-full opacity-55"
+                className="absolute h-[840px] w-[840px] rounded-full opacity-70"
                 style={{
                   background:
-                    'radial-gradient(circle, rgba(245,158,11,0.22) 0%, rgba(176,125,55,0.12) 32%, rgba(7,200,148,0.06) 58%, rgba(5,6,6,0) 76%)',
+                    'radial-gradient(circle, rgba(245,158,11,0.20) 0%, rgba(176,125,55,0.09) 34%, rgba(7,200,148,0.03) 56%, rgba(4,5,5,0) 74%)',
                 }}
               />
 
-              {/* Outer counter-rotating holographic wireframe rings */}
+              {/* Outer Counter-Rotating Precision Orbital Rings */}
               <motion.svg
-                viewBox="0 0 600 600"
-                className="absolute h-[min(86vw,640px)] w-[min(86vw,640px)] opacity-45"
+                viewBox="0 0 640 640"
+                className="absolute h-[min(92vw,680px)] w-[min(92vw,680px)] opacity-45"
                 animate={{ rotate: -360 }}
-                transition={{ duration: 54, repeat: Infinity, ease: 'linear' }}
+                transition={{ duration: 64, repeat: Infinity, ease: 'linear' }}
               >
                 <circle
-                  cx="300"
-                  cy="300"
-                  r="272"
+                  cx="320"
+                  cy="320"
+                  r="298"
                   fill="none"
                   stroke="#B07D37"
-                  strokeWidth="1"
-                  strokeDasharray="8 12"
+                  strokeWidth="0.9"
+                  strokeDasharray="6 14"
                 />
                 <circle
-                  cx="300"
-                  cy="300"
-                  r="238"
+                  cx="320"
+                  cy="320"
+                  r="264"
                   fill="none"
-                  stroke="#07C894"
-                  strokeWidth="0.9"
-                  strokeDasharray="24 14 4 14"
+                  stroke="#F59E0B"
+                  strokeWidth="0.8"
+                  strokeDasharray="28 16 4 16"
+                  opacity="0.6"
                 />
                 <ellipse
-                  cx="300"
-                  cy="300"
-                  rx="286"
-                  ry="164"
+                  cx="320"
+                  cy="320"
+                  rx="308"
+                  ry="172"
                   fill="none"
                   stroke="#B07D37"
-                  strokeWidth="0.9"
-                  opacity="0.6"
-                  transform="rotate(-22 300 300)"
+                  strokeWidth="0.85"
+                  opacity="0.52"
+                  transform="rotate(-24 320 320)"
                 />
                 <ellipse
-                  cx="300"
-                  cy="300"
-                  rx="286"
-                  ry="164"
+                  cx="320"
+                  cy="320"
+                  rx="308"
+                  ry="172"
                   fill="none"
-                  stroke="#41D54B"
-                  strokeWidth="0.8"
-                  opacity="0.4"
-                  transform="rotate(34 300 300)"
+                  stroke="#07C894"
+                  strokeWidth="0.7"
+                  opacity="0.32"
+                  transform="rotate(36 320 320)"
                 />
               </motion.svg>
 
-              {/* Rotating & gently breathing background-removed J.A.R.V.I.S. golden sphere */}
+              {/* Perfectly Shaped Reconstructed Background-Less J.A.R.V.I.S. Golden Neural Sphere */}
               <motion.img
-                src="/assets/cutouts/jarvis_orb.png"
+                src="/assets/cutouts/jarvis_perfect_orb_nobg.png"
                 alt=""
                 draggable={false}
                 animate={{
                   rotate: [0, 360],
-                  scale: [0.97, 1.04, 0.97],
+                  scale: [0.98, 1.035, 0.98],
                 }}
                 transition={{
-                  rotate: { duration: 38, repeat: Infinity, ease: 'linear' },
-                  scale: { duration: 7.5, repeat: Infinity, ease: 'easeInOut' },
+                  rotate: { duration: 44, repeat: Infinity, ease: 'linear' },
+                  scale: { duration: 8, repeat: Infinity, ease: 'easeInOut' },
                 }}
-                className="relative h-[min(78vw,520px)] w-[min(78vw,520px)] object-contain opacity-85 mix-blend-screen drop-shadow-[0_0_52px_rgba(245,158,11,0.45)]"
+                className="relative h-[min(82vw,560px)] w-[min(82vw,560px)] object-contain opacity-92 drop-shadow-[0_0_54px_rgba(245,158,11,0.42)]"
               />
             </div>
           )}
 
-          {/* Compact Section Sub-Bar (Header & Audio live cleanly in PortalHeader above) */}
+          {/* Compact Formal Section Sub-Bar */}
           <div
             className={`relative z-10 shrink-0 border-b border-[#71826A]/20 ${
-              isTransparentTimeline ? 'bg-[#050606]/78' : 'bg-[#0B120C]'
+              isJarvisTimeline ? 'bg-[#040505]/65' : 'bg-[#0B120C]'
             }`}
           >
             <div className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-4 px-5 py-2.5 sm:px-8">
@@ -169,12 +171,11 @@ export const SectionOverlay: React.FC<SectionOverlayProps> = ({
                   {activeSection.index} / 0{allSections.length}
                 </span>
                 <span className="h-4 w-px bg-[#71826A]/30" aria-hidden="true" />
-                <h2 className="truncate font-display text-lg font-semibold tracking-tight text-[#DBD8CC] sm:text-xl">
+                <h2 className="truncate font-display text-base font-semibold tracking-[0.06em] text-[#DBD8CC] uppercase sm:text-lg">
                   {activeSection.title}
                 </h2>
               </div>
 
-              {/* Prev / Next Section Controls + Return to Tunnel */}
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"

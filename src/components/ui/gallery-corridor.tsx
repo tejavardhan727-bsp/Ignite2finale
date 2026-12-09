@@ -7,7 +7,7 @@ import {
   type ComponentProps,
 } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { ArrowRight, ChevronDown } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -20,6 +20,7 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
   PlaneGeometry,
+  Raycaster,
   Scene,
   ShaderMaterial,
   SRGBColorSpace,
@@ -30,9 +31,9 @@ import {
   WebGLRenderer,
 } from "three";
 import { cn } from "../../lib/utils";
-import { ORGANISER_PARTNERS } from "../../data/portalData";
+import { ORGANISER_PARTNERS, type OrganiserPartner } from "../../data/portalData";
 import {
-  createOrganiserHoardingTexture,
+  createOrganiserPanelTexture,
   createPanelLabelTexture,
   refreshPanelLabelTexture,
 } from "../../utils/panelTexture";
@@ -49,12 +50,14 @@ export type CorridorItem = {
 
 export type GalleryCorridorHandle = {
   goHome: () => void;
+  enterWithWarp: () => void;
   goToSection: (sectionIdx: number) => void;
 };
 
 export type GalleryCorridorProps = Omit<ComponentProps<"div">, "children"> & {
   items: CorridorItem[];
   entered: boolean;
+  heroVisible: boolean;
   onExploreSection: (index: number) => void;
   isExploring: boolean;
   onActiveIndexChange?: (index: number) => void;
@@ -63,10 +66,10 @@ export type GalleryCorridorProps = Omit<ComponentProps<"div">, "children"> & {
   disableKeyboard?: boolean;
 };
 
-type Side = "right" | "left";
+type WallSide = "right" | "left" | "top" | "bottom";
 
 type PanelPlacement = {
-  side: Side;
+  side: WallSide;
   slot: number;
   tc: number;
   t0: number;
@@ -90,6 +93,19 @@ type Piece = {
   labelCanvas: HTMLCanvasElement;
 };
 
+type OrganiserPiece = {
+  index: number;
+  partner: OrganiserPartner;
+  cycle: number;
+  place: PanelPlacement;
+  mesh: Mesh<BufferGeometry, ShaderMaterial>;
+  posAttr: BufferAttribute;
+  nrmAttr: BufferAttribute;
+  color: Color;
+  k: number; // 0 = mounted on left/right/top/bottom tunnel wall, 1 = clicked into center screen
+  texture: CanvasTexture;
+};
+
 type StickerSpec = {
   src: string;
   aspect: number;
@@ -106,22 +122,6 @@ type TunnelSticker = {
   mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
 };
 
-type HoardingPlacement = {
-  logoSrc: string;
-  label: string;
-  accentHex: string;
-  slotOffset: number;
-  theta: number;
-  radiusScale: number;
-  phase: number;
-};
-
-type TunnelHoarding = {
-  spec: HoardingPlacement;
-  mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
-  texture: CanvasTexture;
-};
-
 type PathSample = {
   center: Vector3;
   tangent: Vector3;
@@ -134,7 +134,7 @@ type PathSample = {
 const RADIUS = 4.65;
 const CIRC_CELLS = 16;
 const RING_CELL = (2 * Math.PI * RADIUS) / CIRC_CELLS; // ~1.826
-const VISIBLE_RINGS = 60; // ~110 units of rolling tunnel visible ahead
+const VISIBLE_RINGS = 60;
 const TUBE_RADIAL_SEGS = 72;
 
 // Sculpted 3D metallic circular architectural rings wrapping around the tunnel interior
@@ -142,13 +142,14 @@ const RIB_COUNT = 34;
 const RIB_SPACING = 2.6;
 const RIB_ARC_SEGS = 48;
 
-const PANEL_RADIUS = RADIUS - 0.22;
+// Positioned cleanly inside RADIUS - 0.72 so tunnel waves & glowing strips NEVER poke through squares or organiser plaques!
+const PANEL_RADIUS = RADIUS - 0.72;
+const ORGANISER_RADIUS = RADIUS - 0.66;
 const PANEL_W = 2 * RING_CELL;
 const PANEL_H = 2 * RING_CELL;
 const PANEL_COLS = 18;
 const PANEL_ROWS = 16;
 
-// Generous distance from entry to Team Details, and sweeping endless travel gaps between squares
 const START = 22 * RING_CELL; // ~40.2 units away from tunnel entry
 const SPACING = 22 * RING_CELL; // ~40.2 units curving gap between consecutive squares
 const BACK = 6.2;
@@ -161,20 +162,20 @@ const MINIMAL_TUNNEL_STICKERS: StickerSpec[] = [
   {
     src: "/assets/cutouts/spiderman_hanging.png",
     aspect: 121 / 306,
-    height: 2.2,
-    slotOffset: 0.52,
+    height: 2.15,
+    slotOffset: 0.45,
     theta: Math.PI * 0.5,
-    radiusScale: 0.75,
+    radiusScale: 0.72,
     mode: "hang",
     phase: 0.5,
   },
   {
     src: "/assets/cutouts/doom_glow.png",
     aspect: 351 / 455,
-    height: 2.0,
-    slotOffset: 1.95,
-    theta: 0.08 * Math.PI,
-    radiusScale: 0.78,
+    height: 1.95,
+    slotOffset: 1.85,
+    theta: 0.12 * Math.PI,
+    radiusScale: 0.74,
     mode: "float",
     phase: 1.8,
   },
@@ -182,9 +183,9 @@ const MINIMAL_TUNNEL_STICKERS: StickerSpec[] = [
     src: "/assets/cutouts/thor_peeking.png",
     aspect: 210 / 280,
     height: 1.9,
-    slotOffset: 3.45,
-    theta: 0.92 * Math.PI,
-    radiusScale: 0.8,
+    slotOffset: 3.35,
+    theta: 0.88 * Math.PI,
+    radiusScale: 0.75,
     mode: "peek-left",
     phase: 3.1,
   },
@@ -192,9 +193,9 @@ const MINIMAL_TUNNEL_STICKERS: StickerSpec[] = [
     src: "/assets/cutouts/ironman_peeking.png",
     aspect: 215 / 260,
     height: 1.9,
-    slotOffset: 4.92,
-    theta: 0.14 * Math.PI,
-    radiusScale: 0.79,
+    slotOffset: 4.82,
+    theta: 0.16 * Math.PI,
+    radiusScale: 0.74,
     mode: "float",
     phase: 4.4,
   },
@@ -202,60 +203,11 @@ const MINIMAL_TUNNEL_STICKERS: StickerSpec[] = [
     src: "/assets/cutouts/cap_peeking.png",
     aspect: 230 / 270,
     height: 1.9,
-    slotOffset: 6.38,
-    theta: 0.88 * Math.PI,
-    radiusScale: 0.8,
+    slotOffset: 6.28,
+    theta: 0.86 * Math.PI,
+    radiusScale: 0.75,
     mode: "peek-left",
     phase: 5.6,
-  },
-];
-
-// Official Organiser & Partner glowing 3D hoardings mounted here and there along the upper walls of the tunnel
-const TUNNEL_ORGANISER_HOARDINGS: HoardingPlacement[] = [
-  {
-    logoSrc: ORGANISER_PARTNERS[0].logoSrc,
-    label: "PESNEXT · Innovation & Incubation",
-    accentHex: "#41D54B",
-    slotOffset: -0.42, // greets visitors along the opening stretch before Team Details
-    theta: 0.28 * Math.PI,
-    radiusScale: 0.73,
-    phase: 0.2,
-  },
-  {
-    logoSrc: ORGANISER_PARTNERS[1].logoSrc,
-    label: "inunity · Innovation for Community",
-    accentHex: "#07C894",
-    slotOffset: 0.82,
-    theta: 0.72 * Math.PI,
-    radiusScale: 0.73,
-    phase: 1.3,
-  },
-  {
-    logoSrc: ORGANISER_PARTNERS[2].logoSrc,
-    label: "IIC-PESCE · Innovation Council",
-    accentHex: "#B07D37",
-    slotOffset: 2.38,
-    theta: 0.26 * Math.PI,
-    radiusScale: 0.73,
-    phase: 2.4,
-  },
-  {
-    logoSrc: ORGANISER_PARTNERS[3].logoSrc,
-    label: "NAIN · Startup Karnataka",
-    accentHex: "#41D54B",
-    slotOffset: 3.85,
-    theta: 0.74 * Math.PI,
-    radiusScale: 0.73,
-    phase: 3.7,
-  },
-  {
-    logoSrc: ORGANISER_PARTNERS[4].logoSrc,
-    label: "IIIT Bangalore",
-    accentHex: "#38A88E",
-    slotOffset: 5.42,
-    theta: 0.28 * Math.PI,
-    radiusScale: 0.73,
-    phase: 4.9,
   },
 ];
 
@@ -263,7 +215,6 @@ const RAW = LinearSRGBColorSpace;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
-// Smooth endless looping curves sweeping gracefully in all directions
 function yawAt(t: number): number {
   if (t <= 0) return 0;
   const r = smooth(clamp(t / 12, 0, 1));
@@ -380,7 +331,7 @@ class EndlessTunnelPath {
 }
 
 function placementForSlot(slot: number): PanelPlacement {
-  const side: Side = slot % 2 === 0 ? "right" : "left";
+  const side: WallSide = slot % 2 === 0 ? "right" : "left";
   const tc = START + slot * SPACING;
   const cellAng = (Math.PI * 2) / CIRC_CELLS;
   const halfAng = cellAng;
@@ -398,9 +349,56 @@ function placementForSlot(slot: number): PanelPlacement {
   };
 }
 
+// Custom non-square wall placement for individual organisers across left, right, top & bottom of the tunnel
+function placementForOrganiser(
+  partner: OrganiserPartner,
+  cycle: number,
+  sectionCount: number
+): PanelPlacement {
+  const cycleLenT = sectionCount * SPACING;
+  const baseT = Math.max(19.5, START + partner.slotOffset * SPACING);
+  const tc = baseT + cycle * cycleLenT;
+
+  // Proportionate dimensions tailored to each organiser's natural aspect ratio (not forced 1:1 square)
+  const ih = partner.wall === "top" || partner.wall === "bottom" ? 1.55 : 1.78;
+  const iw = clamp(ih * partner.panelAspect, 2.25, 3.85);
+
+  if (partner.wall === "left" || partner.wall === "right") {
+    const halfAng = (ih * 0.5) / ORGANISER_RADIUS;
+    const centerTheta = partner.wall === "right" ? 0.06 * Math.PI : 0.94 * Math.PI;
+    return {
+      side: partner.wall,
+      slot: cycle,
+      tc,
+      t0: tc - iw * 0.5,
+      t1: tc + iw * 0.5,
+      theta0: centerTheta - halfAng,
+      theta1: centerTheta + halfAng,
+      iw,
+      ih,
+    };
+  }
+
+  // Top & Bottom arch plaques: horizontal width wraps cleanly across the arch, depth along t
+  const halfAng = clamp((iw * 0.5) / ORGANISER_RADIUS, 0.28, 0.52);
+  const centerTheta = partner.wall === "top" ? Math.PI * 0.5 : Math.PI * 1.5;
+  return {
+    side: partner.wall,
+    slot: cycle,
+    tc,
+    t0: tc - ih * 0.5,
+    t1: tc + ih * 0.5,
+    theta0: centerTheta - halfAng,
+    theta1: centerTheta + halfAng,
+    iw,
+    ih,
+  };
+}
+
 function writePanelGeometryInPlace(
   path: EndlessTunnelPath,
   pl: PanelPlacement,
+  radius: number,
   posAttr: BufferAttribute,
   nrmAttr: BufferAttribute
 ): void {
@@ -419,16 +417,26 @@ function writePanelGeometryInPlace(
     const v = r / PANEL_ROWS;
     for (let c = 0; c <= PANEL_COLS; c++) {
       const u = c / PANEL_COLS;
-      const t =
-        pl.side === "right"
-          ? pl.t1 - u * (pl.t1 - pl.t0)
-          : pl.t0 + u * (pl.t1 - pl.t0);
-      const theta =
-        pl.side === "right"
-          ? pl.theta0 + v * (pl.theta1 - pl.theta0)
-          : pl.theta1 - v * (pl.theta1 - pl.theta0);
+      let t = pl.tc;
+      let theta = 0;
 
-      path.onTubeInto(t, theta, PANEL_RADIUS, p, n, sCenter, sTan, sRight, sUp);
+      if (pl.side === "right") {
+        t = pl.t1 - u * (pl.t1 - pl.t0);
+        theta = pl.theta0 + v * (pl.theta1 - pl.theta0);
+      } else if (pl.side === "left") {
+        t = pl.t0 + u * (pl.t1 - pl.t0);
+        theta = pl.theta1 - v * (pl.theta1 - pl.theta0);
+      } else if (pl.side === "top") {
+        // Approaching camera looks forward along +t: left-to-right on ceiling is theta1 -> theta0, bottom-to-top is t0 -> t1
+        theta = pl.theta1 - u * (pl.theta1 - pl.theta0);
+        t = pl.t0 + v * (pl.t1 - pl.t0);
+      } else {
+        // Floor plaque: left-to-right on floor is theta0 -> theta1, bottom-to-top is t0 -> t1
+        theta = pl.theta0 + u * (pl.theta1 - pl.theta0);
+        t = pl.t0 + v * (pl.t1 - pl.t0);
+      }
+
+      path.onTubeInto(t, theta, radius, p, n, sCenter, sTan, sRight, sUp);
       posArr[ptr] = p.x;
       posArr[ptr + 1] = p.y;
       posArr[ptr + 2] = p.z;
@@ -442,7 +450,7 @@ function writePanelGeometryInPlace(
   nrmAttr.needsUpdate = true;
 }
 
-function createPanelGeometry(path: EndlessTunnelPath, pl: PanelPlacement) {
+function createPanelGeometry(path: EndlessTunnelPath, pl: PanelPlacement, radius: number) {
   const vertCount = (PANEL_ROWS + 1) * (PANEL_COLS + 1);
   const posArr = new Float32Array(vertCount * 3);
   const nrmArr = new Float32Array(vertCount * 3);
@@ -475,11 +483,11 @@ function createPanelGeometry(path: EndlessTunnelPath, pl: PanelPlacement) {
   geo.setAttribute("uv", new BufferAttribute(uvArr, 2));
   geo.setIndex(idx);
 
-  writePanelGeometryInPlace(path, pl, posAttr, nrmAttr);
+  writePanelGeometryInPlace(path, pl, radius, posAttr, nrmAttr);
   return { geo, posAttr, nrmAttr };
 }
 
-// ─── LAYER 1: RADIANT 360° DOOMSDAY GREEN GLOWING TUNNEL WITH SCROLL WAVE MOTION ───
+// ─── LAYER 1: RADIANT 360° DOOMSDAY GREEN GLOWING TUNNEL WITH SAFE SCROLL WAVE MOTION ───
 function createArchitecturalTunnelMesh() {
   const rings = VISIBLE_RINGS + 1;
   const cols = TUBE_RADIAL_SEGS + 1;
@@ -534,11 +542,12 @@ function createArchitecturalTunnelMesh() {
         vT = aT;
         vTheta = aTheta;
 
-        // Smooth sculptural wave motion rippling along the tunnel walls while scrolling
+        // Smooth wave motion clamped safely inward so tunnel strips NEVER intersect squares or organiser plaques!
         float w1 = sin(aT * 0.42 - uScrollPhase * 0.92 + aTheta * 2.0);
         float w2 = cos(aT * 0.22 + uTime * 1.4 - aTheta * 3.0);
-        float amp = 0.055 + uWave * 0.34;
-        float disp = (w1 * 0.68 + w2 * 0.32) * amp;
+        float amp = 0.05 + uWave * 0.30;
+        float rawDisp = (w1 * 0.68 + w2 * 0.32) * amp;
+        float disp = clamp(rawDisp, -0.18, 0.34);
         vWaveCrest = clamp(0.5 + 0.5 * w1, 0.0, 1.0);
 
         vec3 displaced = position + aRadial * disp;
@@ -558,10 +567,8 @@ function createArchitecturalTunnelMesh() {
       varying float vDepth;
       varying float vWaveCrest;
 
-      const float PI = 3.14159265359;
       const float TWO_PI = 6.28318530718;
 
-      // Exact 11-color Doomsday palette
       const vec3 C_VOID   = vec3(0.020, 0.024, 0.024); // #050606
       const vec3 C_FOREST = vec3(0.082, 0.141, 0.086); // #152416
       const vec3 C_CLOAK  = vec3(0.114, 0.463, 0.110); // #1D761C
@@ -569,33 +576,27 @@ function createArchitecturalTunnelMesh() {
       const vec3 C_IVORY  = vec3(0.859, 0.847, 0.800); // #DBD8CC
       const vec3 C_BRONZE = vec3(0.471, 0.275, 0.106); // #78461B
       const vec3 C_GOLD   = vec3(0.690, 0.490, 0.216); // #B07D37
-      const vec3 C_SAGE   = vec3(0.443, 0.510, 0.416); // #71826A
       const vec3 C_TEAL   = vec3(0.220, 0.659, 0.557); // #38A88E
       const vec3 C_CYAN   = vec3(0.027, 0.784, 0.580); // #07C894
       const vec3 C_PLASMA = vec3(0.255, 0.835, 0.294); // #41D54B
 
       void main() {
-        // Glossy dark Latverian steel tunnel shell with radiant emerald wave wash
         float sheen = 0.5 + 0.5 * cos(vTheta * 2.0 - 0.6 + uScrollPhase * 0.15);
         vec3 col = mix(C_VOID, C_FOREST, 0.68 + sheen * 0.32);
         col += C_STEEL * pow(sheen, 4.0) * 0.10;
 
-        // Rhythmic circular steel panel ribs & glowing recessed Doomsday light coves ALL AROUND 360°
         float ribPhase = fract(vT * 0.384);
         float ribBody = smoothstep(0.18, 0.30, ribPhase) * (1.0 - smoothstep(0.70, 0.82, ribPhase));
         float ribBevel = exp(-pow((ribPhase - 0.24) * 16.0, 2.0)) + exp(-pow((ribPhase - 0.76) * 16.0, 2.0));
         float ringPulse = 0.82 + 0.28 * sin(vT * 0.26 - uTime * 2.5 - uScrollPhase * 0.5);
 
-        // Luminous Doomsday emerald & cyan-teal light coves tucked between every structural ring
         vec3 coveCol = mix(C_CLOAK, C_CYAN, 0.42 + 0.42 * sin(vTheta * 3.0 + vT * 0.10 - uTime * 0.9));
         col = mix(col + coveCol * 0.58 * ringPulse, C_VOID * 1.15, ribBody * 0.66);
         col += mix(C_PLASMA, C_GOLD, 0.26) * ribBevel * 0.62;
 
-        // Traveling luminous emerald surge rings pulsing down the curving tunnel
         float surgeWave = pow(0.5 + 0.5 * sin(vT * 0.19 - uTime * 3.1 - uScrollPhase * 0.9), 7.0);
-        col += mix(C_PLASMA, C_CYAN, 0.45) * surgeWave * (0.42 + uWave * 0.48);
+        col += mix(C_PLASMA, C_CYAN, 0.45) * surgeWave * (0.42 + uWave * 0.50);
 
-        // ── 8 LONGITUDINAL RADIANT DOOMSDAY GREEN DISPLAY LIGHT TRACKS ALL AROUND 360° ──
         float trackIdx = floor((vTheta / TWO_PI) * 8.0 + 0.5);
         float trackCoord = abs(fract((vTheta / TWO_PI) * 8.0 + 0.5) - 0.5);
 
@@ -606,7 +607,6 @@ function createArchitecturalTunnelMesh() {
         vec3 trackGreen = mix(C_PLASMA, C_CYAN, alt * 0.72);
         vec3 trackCoreCol = mix(trackGreen, C_IVORY, 0.46);
 
-        // Bright glowing LED core + wide atmospheric green wall bloom
         float barCore = (1.0 - smoothstep(0.022, 0.052, trackCoord)) * segJoint;
         float barMidHalo = exp(-trackCoord * 11.0) * (0.62 + 0.38 * segJoint);
         float barWideBloom = exp(-trackCoord * 4.4);
@@ -614,28 +614,23 @@ function createArchitecturalTunnelMesh() {
         float stripWave = 0.92 + 0.30 * sin(vT * 0.28 - uTime * 2.9 + trackIdx * 0.9);
 
         col += C_CLOAK * barWideBloom * (0.50 + vWaveCrest * 0.22);
-        col += trackGreen * barMidHalo * (0.98 + uWave * 0.32) * stripWave;
-        col = mix(col, trackCoreCol * (1.52 + uWarp * 0.34) * stripWave, barCore);
+        col += trackGreen * barMidHalo * (0.98 + uWave * 0.34) * stripWave;
+        col = mix(col, trackCoreCol * (1.52 + uWarp * 0.45) * stripWave, barCore);
 
-        // Secondary delicate glowing bronze-gold (#B07D37) accent rails midway between green display tracks
         float railCoord = abs(fract((vTheta / TWO_PI) * 8.0) - 0.5);
         float goldRail = (1.0 - smoothstep(0.008, 0.022, railCoord)) * (1.0 - ribBody * 0.62);
         col += mix(C_BRONZE, C_GOLD, 0.80) * goldRail * (0.72 + uWave * 0.32);
 
-        // Kinetic wave-crest emerald shimmer that amplifies smoothly as you scroll
         col += C_TEAL * pow(vWaveCrest, 3.0) * (0.10 + uWave * 0.26);
 
-        // ── RADIANT DOOMSDAY EMERALD-TEAL VOLUMETRIC GLOW IN THE CURVING DISTANCE ──
         float midHaze = smoothstep(14.0, 56.0, vDepth) * (1.0 - smoothstep(68.0, 110.0, vDepth));
         vec3 doomsdayHaze = mix(C_CLOAK, C_CYAN, 0.56);
         col = mix(col, doomsdayHaze * 0.92, midHaze * 0.56);
 
-        // Smooth far fade into obsidian void #050606 at rolling horizon
         float farFade = 1.0 - smoothstep(76.0, 110.0, vDepth);
         col *= farFade;
 
-        // Softly dim tunnel walls when a section square auto-presents in the center
-        col *= (1.0 - uDim * 0.65);
+        col *= (1.0 - uDim * 0.72);
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -769,8 +764,9 @@ function createTunnelRibs() {
         vEdge = aEdge;
         float w1 = sin(aT * 0.42 - uScrollPhase * 0.92 + aTheta * 2.0);
         float w2 = cos(aT * 0.22 + uTime * 1.4 - aTheta * 3.0);
-        float amp = 0.055 + uWave * 0.34;
-        float disp = (w1 * 0.68 + w2 * 0.32) * amp;
+        float amp = 0.05 + uWave * 0.30;
+        float rawDisp = (w1 * 0.68 + w2 * 0.32) * amp;
+        float disp = clamp(rawDisp, -0.18, 0.34);
 
         vPulse = 0.78 + 0.32 * sin(aT * 0.28 - uTime * 2.6 - uScrollPhase * 0.65);
 
@@ -786,7 +782,6 @@ function createTunnelRibs() {
       varying float vDepth;
       varying float vPulse;
       void main() {
-        // Dark sculpted Latverian steel rings with bright glowing #41D54B / #07C894 inner edge!
         vec3 steelDark = vec3(0.024, 0.046, 0.032);
         vec3 rimGreen = vec3(0.24, 0.94, 0.56);
         float rim = pow(vEdge, 3.6);
@@ -794,7 +789,7 @@ function createTunnelRibs() {
 
         float farFade = 1.0 - smoothstep(58.0, 96.0, vDepth);
         float nearFade = smoothstep(0.25, 0.95, vDepth);
-        col *= farFade * (1.0 - uDim * 0.65);
+        col *= farFade * (1.0 - uDim * 0.72);
 
         gl_FragColor = vec4(col, farFade * nearFade);
       }
@@ -851,7 +846,6 @@ function updateTunnelRibs(
       const ry = sRight.y * c + sUp.y * sn;
       const rz = sRight.z * c + sUp.z * sn;
 
-      // Outer edge flush to tunnel cylinder
       arr[ptr] = sCenter.x + rx * RADIUS;
       arr[ptr + 1] = sCenter.y + ry * RADIUS;
       arr[ptr + 2] = sCenter.z + rz * RADIUS;
@@ -861,8 +855,8 @@ function updateTunnelRibs(
       tArr[tPtr++] = t;
       ptr += 3;
 
-      // Inner sculpted flange edge
-      const rIn = RADIUS - 0.28;
+      // Inner sculpted flange stays strictly behind PANEL_RADIUS (RADIUS - 0.24 vs RADIUS - 0.72)
+      const rIn = RADIUS - 0.24;
       arr[ptr] = sCenter.x + rx * rIn;
       arr[ptr + 1] = sCenter.y + ry * rIn;
       arr[ptr + 2] = sCenter.z + rz * rIn;
@@ -878,7 +872,7 @@ function updateTunnelRibs(
   tAttr.needsUpdate = true;
 }
 
-// ─── 100% SOLID OPAQUE FULL-BLEED AVENGERS SQUARE SHADERS (Peels smoothly to center on scroll) ───
+// ─── 100% SOLID DARK OPAQUE PANEL SHADERS (Shared by Section Squares & Clickable Organiser Plaques) ───
 const PANEL_VERTEX = /* glsl */ `
 attribute vec3 aNormal;
 uniform vec3 uFlatO;
@@ -892,7 +886,7 @@ varying float vK;
 
 void main() {
   vUv = uv;
-  vec3 p = position + aNormal * 0.04;
+  vec3 p = position + aNormal * 0.06;
   float k = clamp(uK * 1.38 - uv.x * 0.38, 0.0, 1.0);
   k = k * k * (3.0 - 2.0 * k);
   vec3 f = uFlatO + uFlatX * (uv.x - 0.5) * uSize.x + uFlatY * (uv.y - 0.5) * uSize.y;
@@ -906,6 +900,7 @@ void main() {
 
 const PANEL_FRAGMENT = /* glsl */ `
 uniform float uDim;
+uniform float uHover;
 uniform sampler2D uLabelTex;
 uniform vec2 uSize;
 uniform vec3 uTint;
@@ -914,19 +909,20 @@ varying float vDepth;
 varying float vK;
 
 void main() {
-  // Pure 100% solid opaque full-bleed Avengers square card directly from CanvasTexture (zero transparency!)
+  // 100% SOLID DARK OPAQUE CARD (zero transparency, zero tunnel strips bleeding through!)
   vec3 c = texture2D(uLabelTex, vUv).rgb;
 
-  // Razor-thin luminous emerald/accent perimeter rim
+  // Crisp perimeter bezel rim that subtly brightens on hover or when centered
   vec2 e = min(vUv, 1.0 - vUv) * uSize;
   float edge = min(e.x, e.y);
-  float borderRim = 1.0 - smoothstep(0.0, 0.036, edge);
-  c = mix(c, mix(uTint, vec3(0.859, 0.847, 0.800), 0.35), borderRim * (0.76 + vK * 0.24));
+  float borderRim = 1.0 - smoothstep(0.0, 0.042, edge);
+  vec3 rimCol = mix(uTint, vec3(0.95, 0.94, 0.90), 0.32 + uHover * 0.35);
+  c = mix(c, rimCol, borderRim * (0.76 + vK * 0.24 + uHover * 0.20));
 
-  // Gentle distance atmospheric blend when far down the tunnel; crystal-vivid & 100% opaque when presented
-  float farFade = smoothstep(28.0, 92.0, vDepth) * (1.0 - vK);
-  c = mix(c, vec3(0.04, 0.12, 0.07), farFade * 0.80);
-  c = mix(c, vec3(0.020, 0.024, 0.024), uDim * (1.0 - vK) * 0.72);
+  // Subtle dark depth blend when far down the tunnel; deep, vivid, 100% solid when near/centered
+  float farFade = smoothstep(32.0, 96.0, vDepth) * (1.0 - vK);
+  c = mix(c, vec3(0.020, 0.036, 0.026), farFade * 0.80);
+  c = mix(c, vec3(0.016, 0.020, 0.020), uDim * (1.0 - vK) * 0.78);
 
   gl_FragColor = vec4(c, 1.0);
 }
@@ -948,9 +944,10 @@ const detectSoftwareWebGL = () => {
 
 type Api = {
   goHome: () => void;
+  enterWithWarp: () => void;
   goToSection: (sectionIdx: number) => void;
   stepSection: (dir: 1 | -1) => void;
-  launchFromEntry: () => void;
+  dismissOrganiser: () => void;
   updateLabels: (nextItems: CorridorItem[]) => void;
 };
 
@@ -959,6 +956,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
     {
       items,
       entered,
+      heroVisible,
       onExploreSection,
       isExploring,
       onActiveIndexChange,
@@ -976,6 +974,8 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
 
     const [active, setActive] = useState(0);
     const [presentedIndex, setPresentedIndex] = useState<number | null>(null);
+    const [focusedOrganiser, setFocusedOrganiser] = useState<OrganiserPartner | null>(null);
+    const [hoveringOrganiser, setHoveringOrganiser] = useState(false);
     const [squareExploreTopPct, setSquareExploreTopPct] = useState<number>(68);
     const [atEntry, setAtEntry] = useState(true);
 
@@ -983,6 +983,8 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
     itemsRef.current = items;
     const enteredRef = useRef(entered);
     enteredRef.current = entered;
+    const heroVisibleRef = useRef(heroVisible);
+    heroVisibleRef.current = heroVisible;
     const isExploringRef = useRef(isExploring);
     isExploringRef.current = isExploring;
     const onActiveChangeRef = useRef(onActiveIndexChange);
@@ -1000,6 +1002,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
       ref,
       () => ({
         goHome: () => api.current?.goHome(),
+        enterWithWarp: () => api.current?.enterWithWarp(),
         goToSection: (sectionIdx: number) => api.current?.goToSection(sectionIdx),
       }),
       []
@@ -1031,12 +1034,11 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
       const camera = new PerspectiveCamera(64, 1, 0.08, 200);
       const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
-      // Exact Doomsday obsidian void (#050606)
       renderer.setClearColor("#050606", 1);
 
       const path = new EndlessTunnelPath(START + n * SPACING + 160);
 
-      // Layer 1: Radiant 360° Doomsday green display-light metallic tunnel with wave motion
+      // Layer 1: Radiant 360° Doomsday green tunnel with wave motion
       const tunnel = createArchitecturalTunnelMesh();
       scene.add(tunnel.mesh);
 
@@ -1103,32 +1105,64 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         return { spec, mesh };
       });
 
-      // Layer 4: Glowing 3D Organiser Logo Hoardings mounted here and there along the tunnel arch
-      const hoardings: TunnelHoarding[] = TUNNEL_ORGANISER_HOARDINGS.map((spec) => {
-        const built = createOrganiserHoardingTexture(
+      // Layer 4: 5 Clickable, Proportionate, Dark Opaque Organiser Panels across Left, Right, Top & Bottom Walls
+      const organiserPieces: OrganiserPiece[] = ORGANISER_PARTNERS.map((partner, index) => {
+        const place = placementForOrganiser(partner, 0, n);
+        const color = new Color().setStyle(partner.accentHex, RAW);
+        const built = createOrganiserPanelTexture(
           {
-            logoSrc: spec.logoSrc,
-            label: spec.label,
-            accentHex: spec.accentHex,
+            logoSrc: partner.logoSrc,
+            name: partner.name,
+            subtitle: partner.subtitle,
+            accentHex: partner.accentHex,
+            aspect: partner.panelAspect,
           },
           maxAnisotropy
         );
-        const geo = new PlaneGeometry(3.45, 1.62);
-        const mat = new MeshBasicMaterial({
-          map: built.texture,
-          transparent: true,
-          opacity: 1,
-          side: DoubleSide,
-          depthWrite: false,
-        });
-        const mesh = new Mesh(geo, mat);
+        const { geo, posAttr, nrmAttr } = createPanelGeometry(path, place, ORGANISER_RADIUS);
+        const mesh = new Mesh(
+          geo,
+          new ShaderMaterial({
+            vertexShader: PANEL_VERTEX,
+            fragmentShader: PANEL_FRAGMENT,
+            side: DoubleSide,
+            transparent: false,
+            depthWrite: true,
+            depthTest: true,
+            uniforms: {
+              uDim: { value: 0 },
+              uHover: { value: 0 },
+              uLabelTex: { value: built.texture },
+              uSize: { value: new Vector2(place.iw, place.ih) },
+              uTint: { value: color },
+              uFlatO: { value: new Vector3() },
+              uFlatX: { value: new Vector3(1, 0, 0) },
+              uFlatY: { value: new Vector3(0, 1, 0) },
+              uK: { value: 0 },
+            },
+          })
+        );
         mesh.frustumCulled = false;
-        mesh.renderOrder = 3;
+        mesh.renderOrder = 4;
+        mesh.userData.organiserIndex = index;
         scene.add(mesh);
-        return { spec, mesh, texture: built.texture };
-      });
 
-      // Layer 5: 7 endless-cycling 100% SOLID OPAQUE full-bleed Avengers square panels
+        return {
+          index,
+          partner,
+          cycle: 0,
+          place,
+          mesh,
+          posAttr,
+          nrmAttr,
+          color,
+          k: 0,
+          texture: built.texture,
+        };
+      });
+      const organiserMeshes = organiserPieces.map((op) => op.mesh);
+
+      // Layer 5: 7 endless-cycling 100% SOLID DARK OPAQUE full-bleed Avengers section squares
       const initialItems = itemsRef.current;
       const pieces: Piece[] = initialItems.map((itemData, index) => {
         const place = placementForSlot(index);
@@ -1146,7 +1180,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           },
           maxAnisotropy
         );
-        const { geo, posAttr, nrmAttr } = createPanelGeometry(path, place);
+        const { geo, posAttr, nrmAttr } = createPanelGeometry(path, place, PANEL_RADIUS);
         const mesh = new Mesh(
           geo,
           new ShaderMaterial({
@@ -1155,8 +1189,10 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
             side: DoubleSide,
             transparent: false,
             depthWrite: true,
+            depthTest: true,
             uniforms: {
               uDim: { value: 0 },
+              uHover: { value: 0 },
               uLabelTex: { value: built.texture },
               uSize: { value: new Vector2(place.iw, place.ih) },
               uTint: { value: color },
@@ -1168,7 +1204,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           })
         );
         mesh.frustumCulled = false;
-        mesh.renderOrder = 2;
+        mesh.renderOrder = 4;
         scene.add(mesh);
 
         return {
@@ -1194,6 +1230,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
       let artTime = 0;
       let scrollPhase = 0;
       let waveEnergy = 0;
+      let warpBoost = 0; // High-speed zoom-in burst on entering tunnel
 
       let camT = 0;
       let targetCamT = 0;
@@ -1203,6 +1240,8 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
 
       let activeIdxLocal = 0;
       let presentedIdxLocal: number | null = null;
+      let focusedOrgIdxLocal: number | null = null;
+      let hoveredOrgIdxLocal: number | null = null;
       let exploreTopLocal = 68;
       let atEntryLocal = true;
       let showReplayLocal = true;
@@ -1210,6 +1249,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
       onAtEntryChangeRef.current?.(true);
       onShowReplayChangeRef.current?.(true);
 
+      const raycaster = new Raycaster();
       const pointer = new Vector2();
       const look = new Vector2();
       const ZERO = new Vector2();
@@ -1232,6 +1272,13 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
 
       const stopTForSlot = (slot: number) => START + slot * SPACING - BACK;
 
+      const setFocusedOrganiserIndex = (nextIdx: number | null) => {
+        if (focusedOrgIdxLocal !== nextIdx) {
+          focusedOrgIdxLocal = nextIdx;
+          setFocusedOrganiser(nextIdx !== null ? ORGANISER_PARTNERS[nextIdx] ?? null : null);
+        }
+      };
+
       const scheduleGentleSettle = () => {
         clearTimeout(settleTimer);
         settleTimer = window.setTimeout(() => {
@@ -1246,11 +1293,21 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
 
       const goHome = () => {
         clearTimeout(settleTimer);
+        setFocusedOrganiserIndex(null);
         targetCamT = 0;
+      };
+
+      const enterWithWarp = () => {
+        clearTimeout(settleTimer);
+        setFocusedOrganiserIndex(null);
+        warpBoost = 1.0;
+        // High-speed launch smoothly into the glowing corridor opening (with PESNEXT organiser plaque ahead!)
+        targetCamT = 15.5;
       };
 
       const goToSection = (sectionIdx: number) => {
         clearTimeout(settleTimer);
+        setFocusedOrganiserIndex(null);
         const currentRawSlot = Math.max(0, (camT + BACK - START) / SPACING);
         const k = Math.max(0, Math.round((currentRawSlot - sectionIdx) / n));
         const targetSlot = sectionIdx + k * n;
@@ -1259,6 +1316,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
 
       const stepSection = (dir: 1 | -1) => {
         clearTimeout(settleTimer);
+        setFocusedOrganiserIndex(null);
         if (targetCamT < START - BACK - 4 && dir === 1) {
           targetCamT = stopTForSlot(0);
           return;
@@ -1266,11 +1324,6 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         const currentSlot = Math.max(0, Math.round((targetCamT + BACK - START) / SPACING));
         const nextSlot = Math.max(0, currentSlot + dir);
         targetCamT = stopTForSlot(nextSlot);
-      };
-
-      const launchFromEntry = () => {
-        clearTimeout(settleTimer);
-        targetCamT = stopTForSlot(0);
       };
 
       const updateLabels = (nextItems: CorridorItem[]) => {
@@ -1290,7 +1343,14 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         });
       };
 
-      api.current = { goHome, goToSection, stepSection, launchFromEntry, updateLabels };
+      api.current = {
+        goHome,
+        enterWithWarp,
+        goToSection,
+        stepSection,
+        dismissOrganiser: () => setFocusedOrganiserIndex(null),
+        updateLabels,
+      };
 
       if (typeof document !== "undefined" && "fonts" in document) {
         document.fonts.ready.then(() => {
@@ -1326,18 +1386,25 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         const still = motionQuery.matches;
         if (!still) artTime += dt;
 
+        // Decay hyperspace zoom-in speed-light burst smoothly
+        if (warpBoost > 0.002) {
+          warpBoost *= Math.exp(-dt * 2.4);
+        } else {
+          warpBoost = 0;
+        }
+
         const prevCamT = camT;
+        const followRate = warpBoost > 0.15 ? 8.2 : 5.2;
         if (still) {
           camT = targetCamT;
         } else {
-          camT += (targetCamT - camT) * (1 - Math.exp(-dt * 5.2));
+          camT += (targetCamT - camT) * (1 - Math.exp(-dt * followRate));
         }
         const instVel = (camT - prevCamT) / Math.max(dt, 1e-4);
         vel += (instVel - vel) * (1 - Math.exp(-dt * 6.5));
-        const warpEnergy = clamp(Math.abs(vel) / 38, 0, 1);
+        const warpEnergy = clamp(Math.abs(vel) / 36 + warpBoost * 0.95, 0, 1.35);
 
-        // Smooth kinetic wave motion driven directly by scroll velocity + ambient pulse
-        const targetWave = still ? 0 : clamp(Math.abs(vel) / 24, 0, 1);
+        const targetWave = still ? 0 : clamp(Math.abs(vel) / 24 + warpBoost * 0.65, 0, 1);
         waveEnergy += (targetWave - waveEnergy) * (1 - Math.exp(-dt * 7.2));
         if (!still) {
           scrollPhase += vel * dt * 0.45 + dt * 0.65;
@@ -1355,17 +1422,15 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           onShowReplayChangeRef.current?.(nextShowReplay);
         }
 
-        // Sync rolling endless metallic tunnel & sculpted rings strictly forward (zero back wall!)
         syncRollingGeometry(camT);
 
         const yawRate = path.sampleInto(camT, camCenter, camTan, camRight, camUp);
         camera.position.copy(camCenter);
 
-        // Subtle organic wave motion in camera travel while scrolling through the tunnel
         if (!still && waveEnergy > 0.005) {
           camera.position
-            .addScaledVector(camUp, Math.sin(scrollPhase * 1.15) * waveEnergy * 0.14)
-            .addScaledVector(camRight, Math.cos(scrollPhase * 0.85) * waveEnergy * 0.09);
+            .addScaledVector(camUp, Math.sin(scrollPhase * 1.15) * waveEnergy * 0.12)
+            .addScaledVector(camRight, Math.cos(scrollPhase * 0.85) * waveEnergy * 0.08);
         }
 
         const portrait = w / h < 0.85;
@@ -1379,13 +1444,13 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         camera.up.copy(camUp);
         camera.lookAt(lookTarget);
 
-        const waveRoll = still ? 0 : Math.sin(scrollPhase * 0.9) * waveEnergy * 0.032;
+        const waveRoll = still ? 0 : Math.sin(scrollPhase * 0.9) * waveEnergy * 0.028;
         const targetRoll = still ? 0 : clamp(-yawRate * 0.78 + waveRoll, -0.2, 0.2);
         roll += (targetRoll - roll) * (1 - Math.exp(-dt * 4.0));
         camera.rotateZ(roll);
 
         const baseFov = portrait ? 74 : 64;
-        const targetFov = baseFov + (still ? 0 : warpEnergy * 11);
+        const targetFov = baseFov + (still ? 0 : clamp(warpEnergy * 13 + warpBoost * 22, 0, 32));
         if (Math.abs(camera.fov - targetFov) > 0.02) {
           camera.fov = targetFov;
           camera.updateProjectionMatrix();
@@ -1397,7 +1462,6 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         bz.setFromMatrixColumn(camera.matrixWorld, 2);
         const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
 
-        // Endless square slot tracking & direct scroll-proximity auto-presentation
         const rawSlot = (camT + BACK - START) / SPACING;
         const nearestSlot = Math.max(0, Math.round(rawSlot));
         const nextActiveIdx = ((nearestSlot % n) + n) % n;
@@ -1407,7 +1471,8 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           onActiveChangeRef.current?.(nextActiveIdx);
         }
 
-        let maxK = 0;
+        // Update 7 section squares
+        let maxSectionK = 0;
         let bestPresentedIdx: number | null = null;
         let bestPresentedK = 0;
 
@@ -1416,14 +1481,15 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           if (desiredCycle !== pc.cycle) {
             pc.cycle = desiredCycle;
             pc.place = placementForSlot(pc.index + desiredCycle * n);
-            writePanelGeometryInPlace(path, pc.place, pc.posAttr, pc.nrmAttr);
+            writePanelGeometryInPlace(path, pc.place, PANEL_RADIUS, pc.posAttr, pc.nrmAttr);
           }
 
           const stopT = pc.place.tc - BACK;
           const dist = Math.abs(camT - stopT);
           const rawProx = 1 - clamp(dist / PROXIMITY_RANGE, 0, 1);
+          // If an organiser plaque is explicitly clicked into center, temporarily keep section squares tucked on wall
           const targetK =
-            camT > START - PROXIMITY_RANGE * 1.4
+            focusedOrgIdxLocal === null && camT > START - PROXIMITY_RANGE * 1.4
               ? smooth(clamp((rawProx - 0.04) / 0.7, 0, 1))
               : 0;
 
@@ -1434,7 +1500,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           }
           if (pc.k < 0.002) pc.k = 0;
 
-          if (pc.k > maxK) maxK = pc.k;
+          if (pc.k > maxSectionK) maxSectionK = pc.k;
           const arriveThreshold = presentedIdxLocal === pc.index ? 0.84 : 0.91;
           if (pc.k >= arriveThreshold && pc.k > bestPresentedK) {
             bestPresentedK = pc.k;
@@ -1447,8 +1513,32 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           setPresentedIndex(bestPresentedIdx);
         }
 
-        // Update cute Avengers cutouts along the endless loop
+        // Update 5 Clickable Organiser Panels across Left, Right, Top & Bottom Walls
         const cycleLenT = n * SPACING;
+        let maxOrgK = 0;
+
+        organiserPieces.forEach((op) => {
+          const baseT = Math.max(19.5, START + op.partner.slotOffset * SPACING);
+          const desiredCycle = Math.max(0, Math.round((camT + 22 - baseT) / cycleLenT));
+          if (desiredCycle !== op.cycle && focusedOrgIdxLocal !== op.index) {
+            op.cycle = desiredCycle;
+            op.place = placementForOrganiser(op.partner, desiredCycle, n);
+            writePanelGeometryInPlace(path, op.place, ORGANISER_RADIUS, op.posAttr, op.nrmAttr);
+          }
+
+          const targetOrgK = focusedOrgIdxLocal === op.index ? 1 : 0;
+          if (still) {
+            op.k = targetOrgK;
+          } else {
+            op.k += (targetOrgK - op.k) * (1 - Math.exp(-dt * 9.0));
+          }
+          if (op.k < 0.002) op.k = 0;
+          if (op.k > maxOrgK) maxOrgK = op.k;
+        });
+
+        const totalFocusK = Math.max(maxSectionK, maxOrgK);
+
+        // Update cute Avengers cutouts along the endless loop
         stickers.forEach((st) => {
           const spec = st.spec;
           const basePos0 = Math.max(14, START + spec.slotOffset * SPACING);
@@ -1474,61 +1564,26 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
             .addScaledVector(stUp, sn * rad + (spec.mode === "hang" ? 0.55 : bob));
 
           st.mesh.quaternion.copy(camera.quaternion);
-          if (spec.mode === "hang") {
-            st.mesh.rotateZ(sway * 1.1);
-          } else {
-            st.mesh.rotateZ(sway * 0.25);
-          }
+          st.mesh.rotateZ(spec.mode === "hang" ? sway * 1.1 : sway * 0.25);
 
           const nearFade = smooth(clamp((dz - 2.4) / 5.5, 0, 1));
           const farFade = 1 - smooth(clamp((dz - 34) / 34, 0, 1));
-          st.mesh.material.opacity = nearFade * farFade * (1 - maxK * 0.9);
-        });
-
-        // Update glowing 3D Organiser Hoardings mounted here and there along the upper tunnel walls
-        hoardings.forEach((hd) => {
-          const spec = hd.spec;
-          const basePos0 = Math.max(15.5, START + spec.slotOffset * SPACING);
-          const desiredCycle = Math.max(0, Math.round((camT + 26 - basePos0) / cycleLenT));
-          const tWorld = basePos0 + desiredCycle * cycleLenT;
-
-          const dz = tWorld - camT;
-          const inView = dz > 3.2 && dz < 76;
-          hd.mesh.visible = inView;
-          if (!inView) return;
-
-          path.sampleInto(tWorld, stCenter, stTan, stRight, stUp);
-          const rad = RADIUS * spec.radiusScale;
-          const c = Math.cos(spec.theta);
-          const sn = Math.sin(spec.theta);
-          const hover = still ? 0 : Math.sin(artTime * 1.4 + spec.phase) * 0.08;
-
-          hd.mesh.position
-            .copy(stCenter)
-            .addScaledVector(stRight, c * rad)
-            .addScaledVector(stUp, sn * rad + hover);
-
-          hd.mesh.quaternion.copy(camera.quaternion);
-
-          const nearFade = smooth(clamp((dz - 3.2) / 6.0, 0, 1));
-          const farFade = 1 - smooth(clamp((dz - 42) / 34, 0, 1));
-          // Keep hoardings crisp while traveling; gently fade when a section square takes center stage
-          hd.mesh.material.opacity = nearFade * farFade * (1 - maxK * 0.94);
+          st.mesh.material.opacity = nearFade * farFade * (1 - totalFocusK * 0.94);
         });
 
         // Update radiant wave-motion tunnel & sculpted ring uniforms
         tunnel.mat.uniforms.uTime.value = artTime;
-        tunnel.mat.uniforms.uDim.value = maxK * 0.65;
+        tunnel.mat.uniforms.uDim.value = totalFocusK * 0.72;
         tunnel.mat.uniforms.uWarp.value = warpEnergy;
         tunnel.mat.uniforms.uWave.value = waveEnergy;
         tunnel.mat.uniforms.uScrollPhase.value = scrollPhase;
 
-        ribs.mat.uniforms.uDim.value = maxK * 0.65;
+        ribs.mat.uniforms.uDim.value = totalFocusK * 0.72;
         ribs.mat.uniforms.uTime.value = artTime;
         ribs.mat.uniforms.uWave.value = waveEnergy;
         ribs.mat.uniforms.uScrollPhase.value = scrollPhase;
 
-        // Update 100% solid opaque full-bleed panel presentation coordinates in camera space
+        // Position peeling Section Squares in camera space (strictly on top with zero bleed-through!)
         pieces.forEach((pc) => {
           const u = pc.mesh.material.uniforms;
           const isPeeling = pc.k > 0.004;
@@ -1550,7 +1605,6 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
             if (pc.index === bestPresentedIdx) {
               const halfHeightPct = (ih / (2 * dist * tanHalfFov)) * 50;
               const centerTopPct = (0.5 - sy * 0.5) * 100;
-              // Sits cleanly inside the lower pedestal of the full-bleed Avengers square beneath the title
               const targetTopPct = clamp(centerTopPct + halfHeightPct * 0.72, 60, 86);
               if (Math.abs(targetTopPct - exploreTopLocal) > 0.25) {
                 exploreTopLocal = targetTopPct;
@@ -1559,9 +1613,35 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
             }
           }
           u.uK.value = pc.k;
-          u.uDim.value = isPeeling ? 0 : maxK * 0.72;
-          pc.mesh.renderOrder = isPeeling ? 5 : 2;
+          u.uDim.value = isPeeling ? 0 : totalFocusK * 0.78;
+          pc.mesh.renderOrder = isPeeling ? 10 : 4;
           pc.mesh.material.depthTest = !isPeeling;
+        });
+
+        // Position Clickable Organiser Plaques (peeling smoothly to center on click, preserving their natural non-square aspect!)
+        organiserPieces.forEach((op) => {
+          const u = op.mesh.material.uniforms;
+          const isPeeling = op.k > 0.004;
+          if (isPeeling) {
+            const [sx, sy, fw, fh] = portrait ? [0, 0.0, 0.86, 0.44] : [0, 0.0, 0.56, 0.48];
+            const { iw, ih } = op.place;
+            const dist = Math.max(
+              ih / (2 * tanHalfFov * fh),
+              iw / (2 * tanHalfFov * camera.aspect * fw)
+            );
+            u.uFlatO.value
+              .copy(camera.position)
+              .addScaledVector(bz, -dist)
+              .addScaledVector(bx, sx * dist * tanHalfFov * camera.aspect)
+              .addScaledVector(by, sy * dist * tanHalfFov);
+            u.uFlatX.value.copy(bx).addScaledVector(bz, look.x * 0.06).normalize();
+            u.uFlatY.value.copy(by).addScaledVector(bz, look.y * 0.05).normalize();
+          }
+          u.uK.value = op.k;
+          u.uHover.value = hoveredOrgIdxLocal === op.index ? 1 : 0;
+          u.uDim.value = isPeeling ? 0 : totalFocusK * 0.78;
+          op.mesh.renderOrder = isPeeling ? 12 : 4;
+          op.mesh.material.depthTest = !isPeeling;
         });
 
         renderer.render(scene, camera);
@@ -1591,8 +1671,30 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         camera.updateProjectionMatrix();
       };
 
+      const pickOrganiserUnderPointer = (): number | null => {
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(organiserMeshes, false);
+        for (const hit of hits) {
+          if (hit.distance > 1.2 && hit.distance < 65) {
+            const idx = hit.object.userData.organiserIndex;
+            if (typeof idx === "number") return idx;
+          }
+        }
+        return null;
+      };
+
       const onWheel = (e: WheelEvent) => {
-        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        if (
+          !enteredRef.current ||
+          heroVisibleRef.current ||
+          isExploringRef.current ||
+          disableKeyboardRef.current
+        ) {
+          return;
+        }
+        if (focusedOrgIdxLocal !== null) {
+          setFocusedOrganiserIndex(null);
+        }
         const delta =
           (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) *
           (e.deltaMode === 1 ? 16 : 1);
@@ -1601,12 +1703,21 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         scheduleGentleSettle();
       };
 
-      const drag = { id: -1, y: 0, moved: false };
+      const drag = { id: -1, y: 0, moved: false, dragged: false };
+      let lastHoverRaycast = 0;
+
       const onDown = (e: PointerEvent) => {
-        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        if (
+          !enteredRef.current ||
+          heroVisibleRef.current ||
+          isExploringRef.current ||
+          disableKeyboardRef.current
+        ) {
+          return;
+        }
         drag.id = e.pointerId;
         drag.y = e.clientY;
-        drag.moved = false;
+        drag.moved = drag.dragged = false;
       };
 
       const onMove = (e: PointerEvent) => {
@@ -1615,31 +1726,90 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           ((e.clientX - rect.left) / rect.width) * 2 - 1,
           -(((e.clientY - rect.top) / rect.height) * 2 - 1)
         );
-        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        if (
+          !enteredRef.current ||
+          heroVisibleRef.current ||
+          isExploringRef.current ||
+          disableKeyboardRef.current
+        ) {
+          return;
+        }
+
         if (drag.id === e.pointerId && e.buttons) {
           const dy = e.clientY - drag.y;
           if (!drag.moved && Math.abs(dy) > 5) {
             drag.moved = true;
+            setFocusedOrganiserIndex(null);
             canvas.setPointerCapture(e.pointerId);
           }
           if (!drag.moved) return;
           targetCamT = Math.max(0, targetCamT - (dy * 42) / Math.max(h, 300));
           drag.y = e.clientY;
+          return;
+        }
+
+        // Throttled hover raycast on organiser panels (20Hz max for smooth performance)
+        const now = performance.now();
+        if (now - lastHoverRaycast > 50) {
+          lastHoverRaycast = now;
+          const hitIdx = presentedIdxLocal === null ? pickOrganiserUnderPointer() : null;
+          if (hitIdx !== hoveredOrgIdxLocal) {
+            hoveredOrgIdxLocal = hitIdx;
+            setHoveringOrganiser(hitIdx !== null);
+          }
         }
       };
 
       const onUp = (e: PointerEvent) => {
         if (drag.id !== e.pointerId) return;
         drag.id = -1;
+        drag.dragged = drag.moved;
         if (drag.moved) scheduleGentleSettle();
+      };
+
+      const onCanvasClick = () => {
+        if (
+          !enteredRef.current ||
+          heroVisibleRef.current ||
+          isExploringRef.current ||
+          disableKeyboardRef.current ||
+          drag.dragged
+        ) {
+          return;
+        }
+
+        // If an organiser plaque is currently presented in the middle, clicking anywhere dismisses it back to its wall
+        if (focusedOrgIdxLocal !== null) {
+          setFocusedOrganiserIndex(null);
+          return;
+        }
+
+        // Only allow clicking organiser plaques (never opens section squares — those strictly require clicking EXPLORE!)
+        if (presentedIdxLocal === null) {
+          const hitOrg = pickOrganiserUnderPointer();
+          if (hitOrg !== null) {
+            setFocusedOrganiserIndex(hitOrg);
+          }
+        }
       };
 
       const onLeave = () => {
         pointer.set(0, 0);
+        if (hoveredOrgIdxLocal !== null) {
+          hoveredOrgIdxLocal = null;
+          setHoveringOrganiser(false);
+        }
       };
 
       const onKey = (e: KeyboardEvent) => {
-        if (!enteredRef.current || isExploringRef.current || disableKeyboardRef.current) return;
+        if (
+          !enteredRef.current ||
+          heroVisibleRef.current ||
+          isExploringRef.current ||
+          disableKeyboardRef.current
+        ) {
+          return;
+        }
         const targetEl = e.target as HTMLElement | null;
         if (
           targetEl &&
@@ -1651,7 +1821,10 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           return;
         }
         const k = e.key;
-        if (["ArrowDown", "ArrowRight", "PageDown"].includes(k)) {
+        if (k === "Escape" && focusedOrgIdxLocal !== null) {
+          setFocusedOrganiserIndex(null);
+          e.preventDefault();
+        } else if (["ArrowDown", "ArrowRight", "PageDown"].includes(k)) {
           stepSection(1);
           e.preventDefault();
         } else if (["ArrowUp", "ArrowLeft", "PageUp"].includes(k)) {
@@ -1677,6 +1850,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
       canvas.addEventListener("pointerup", onUp);
       canvas.addEventListener("pointercancel", onUp);
       canvas.addEventListener("pointerleave", onLeave);
+      canvas.addEventListener("click", onCanvasClick);
 
       resize();
       if (!isSoftwareGl) {
@@ -1699,6 +1873,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
         canvas.removeEventListener("pointerup", onUp);
         canvas.removeEventListener("pointercancel", onUp);
         canvas.removeEventListener("pointerleave", onLeave);
+        canvas.removeEventListener("click", onCanvasClick);
         tunnel.mesh.geometry.dispose();
         tunnel.mat.dispose();
         ribs.mesh.geometry.dispose();
@@ -1707,10 +1882,10 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           st.mesh.geometry.dispose();
           st.mesh.material.dispose();
         }
-        for (const hd of hoardings) {
-          hd.texture.dispose();
-          hd.mesh.geometry.dispose();
-          hd.mesh.material.dispose();
+        for (const op of organiserPieces) {
+          op.texture.dispose();
+          op.mesh.geometry.dispose();
+          op.mesh.material.dispose();
         }
         loadedTextures.forEach((tex) => tex.dispose());
         for (const pc of pieces) {
@@ -1734,92 +1909,45 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
           tabIndex={0}
           role="group"
           aria-roledescription="carousel"
-          aria-label={`Endless glowing Doomsday green 3D wave tunnel with ${n} opaque full-bleed Avengers section squares and organiser hoardings. Scroll to travel through the loop; click EXPLORE on any centered square to enter.`}
+          aria-label={`Endless glowing Doomsday green 3D wave tunnel with ${n} dark opaque Avengers section squares and clickable official organiser plaques.`}
           className={cn(
             "@container relative isolate overflow-hidden bg-[#050606] text-[#DBD8CC] outline-none select-none touch-none",
+            (hoveringOrganiser || focusedOrganiser !== null) && "cursor-pointer",
             className
           )}
           {...props}
         >
           <canvas ref={canvasRef} aria-hidden="true" className="absolute inset-0 block size-full" />
 
-          {/* TUNNEL ENTRY OFFICIAL COLLEGE HEADER + "WELCOMES YOU TO IGNITE'S DOOMSDAY" + ORGANISER PARTNERS */}
+          {/* CENTERED ORGANISER DISMISS BAR (No Explore More button per requirement!) */}
           <AnimatePresence>
-            {entered && atEntry && !isExploring && (
+            {entered && !heroVisible && focusedOrganiser && !isExploring && (
               <motion.div
-                key="tunnel-entry-welcome"
-                initial={{ opacity: 0, y: 18 }}
+                key={`focused-organiser-${focusedOrganiser.id}`}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -16 }}
-                transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                className="pointer-events-none fixed inset-x-0 top-16 bottom-6 z-20 flex flex-col items-center justify-between px-4 py-4 sm:top-20 sm:bottom-8 sm:px-8 sm:py-5"
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.24 }}
+                className="fixed bottom-8 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2.5 text-center"
               >
-                {/* TOP: Official College & PESNEXT Header Banner */}
-                <div className="w-full max-w-[820px] border border-[#07C894]/40 bg-[#FFFFFF] px-3 py-2 shadow-[0_14px_42px_rgba(0,0,0,0.82),0_0_28px_rgba(65,213,75,0.22)] sm:px-5 sm:py-2.5">
-                  <img
-                    src="/assets/cutouts/college_header.png"
-                    alt="P.E.S. College of Engineering, Mandya · PESNEXT Innovation & Incubation Centre"
-                    draggable={false}
-                    className="mx-auto max-h-14 w-auto object-contain sm:max-h-20 md:max-h-24"
-                  />
-                </div>
-
-                {/* CENTER: Monumental Welcome Statement */}
-                <div className="my-auto flex flex-col items-center text-center">
-                  <p className="font-sans text-[11px] font-semibold tracking-[0.38em] text-[#B07D37] uppercase [text-shadow:0_2px_14px_rgba(0,0,0,0.95)] sm:text-xs">
-                    WELCOMES YOU TO
-                  </p>
-                  <h1 className="mt-2 font-display text-4xl font-bold tracking-[0.06em] text-[#DBD8CC] uppercase [text-shadow:0_4px_24px_rgba(0,0,0,0.95),0_0_34px_rgba(65,213,75,0.45)] sm:text-6xl md:text-7xl">
-                    IGNITE&apos;S <span className="text-[#41D54B]">DOOMSDAY</span>
-                  </h1>
-                  <p className="mt-3 font-mono text-[11px] tracking-[0.22em] text-[#DBD8CC]/85 uppercase [text-shadow:0_2px_12px_rgba(0,0,0,0.95)] sm:text-xs">
-                    14 DECEMBER 2026 &nbsp;·&nbsp; AICTE IDEA LAB, PESCE, MANDYA
-                  </p>
-
-                  {/* Official Organisers & Partners Highlight Strip */}
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3 border border-[#71826A]/35 bg-[#050606]/82 px-4 py-2.5 sm:gap-5 sm:px-6">
-                    {ORGANISER_PARTNERS.map((partner) => (
-                      <div
-                        key={partner.id}
-                        className="flex items-center"
-                        title={`${partner.name} — ${partner.subtitle}`}
-                      >
-                        <img
-                          src={partner.logoSrc}
-                          alt={partner.name}
-                          draggable={false}
-                          className="h-6 w-auto max-w-[92px] object-contain opacity-95 sm:h-7 sm:max-w-[110px]"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* BOTTOM: SCROLL TO ENTER CTA */}
+                <p className="font-mono text-[11px] font-semibold tracking-[0.24em] text-[#B07D37] uppercase">
+                  OFFICIAL ORGANISER &nbsp;·&nbsp; {focusedOrganiser.name}
+                </p>
                 <button
                   type="button"
-                  onClick={() => api.current?.launchFromEntry()}
-                  className="pointer-events-auto flex cursor-pointer flex-col items-center gap-1.5 text-[#DBD8CC] transition-colors hover:text-[#41D54B]"
+                  onClick={() => api.current?.dismissOrganiser()}
+                  className="inline-flex cursor-pointer items-center gap-2 border border-[#DBD8CC]/35 bg-[#050606]/92 px-5 py-2 font-sans text-[11px] font-semibold tracking-[0.22em] text-[#DBD8CC] uppercase transition-colors hover:border-[#41D54B] hover:text-[#41D54B]"
                 >
-                  <span className="font-sans text-[11px] font-semibold tracking-[0.32em] uppercase [text-shadow:0_0_20px_rgba(65,213,75,0.85)]">
-                    SCROLL TO ENTER
-                  </span>
-                  <motion.span
-                    aria-hidden="true"
-                    animate={{ y: [0, 5, 0] }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                    className="text-[#41D54B]"
-                  >
-                    <ChevronDown className="h-4 w-4" />
-                  </motion.span>
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Return to Tunnel</span>
                 </button>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* ON-SQUARE EXPLORE BUTTON: Strictly the ONLY way to enter inside a centered square */}
+          {/* ON-SQUARE EXPLORE BUTTON: Strictly the ONLY way to enter inside a centered section square */}
           <AnimatePresence>
-            {entered && presentedIndex !== null && !isExploring && (
+            {entered && !heroVisible && presentedIndex !== null && !focusedOrganiser && !isExploring && (
               <motion.div
                 key={`explore-on-square-${presentedIndex}`}
                 initial={{ opacity: 0, scale: 0.9, y: 6 }}
@@ -1832,7 +1960,7 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
                 <button
                   type="button"
                   onClick={() => onExploreSection(presentedIndex)}
-                  className="pointer-events-auto group inline-flex cursor-pointer items-center gap-2.5 border-2 border-[#41D54B] bg-[#050606]/94 px-7 py-2.5 font-sans text-xs font-semibold tracking-[0.28em] text-[#DBD8CC] uppercase shadow-[0_8px_28px_rgba(5,6,6,0.78),0_0_24px_rgba(65,213,75,0.42)] transition-all duration-250 hover:bg-[#41D54B] hover:text-[#050606] hover:shadow-[0_10px_32px_rgba(65,213,75,0.72)] sm:px-9 sm:py-3 sm:text-[13px]"
+                  className="pointer-events-auto group inline-flex cursor-pointer items-center gap-2.5 border-2 border-[#41D54B] bg-[#050606]/95 px-7 py-2.5 font-sans text-xs font-semibold tracking-[0.28em] text-[#DBD8CC] uppercase shadow-[0_8px_28px_rgba(5,6,6,0.82),0_0_24px_rgba(65,213,75,0.42)] transition-all duration-250 hover:bg-[#41D54B] hover:text-[#050606] hover:shadow-[0_10px_32px_rgba(65,213,75,0.72)] sm:px-9 sm:py-3 sm:text-[13px]"
                 >
                   <span>EXPLORE</span>
                   <ArrowRight
@@ -1844,8 +1972,8 @@ export const GalleryCorridor = forwardRef<GalleryCorridorHandle, GalleryCorridor
             )}
           </AnimatePresence>
 
-          {/* MINIMAL RIGHT-EDGE DOOMSDAY PALETTE HAIRLINE TICKS FOR DIRECT SECTION JUMP */}
-          {entered && !isExploring && (
+          {/* MINIMAL RIGHT-EDGE DOOMSDAY HAIRLINE TICKS FOR DIRECT SECTION JUMP */}
+          {entered && !heroVisible && !isExploring && (
             <nav
               aria-label="Tunnel sections"
               className="fixed top-1/2 right-4 z-20 hidden -translate-y-1/2 flex-col items-end gap-3 sm:right-6 md:flex"

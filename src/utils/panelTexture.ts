@@ -18,21 +18,14 @@ interface HeroCropConfig {
   zoom: number;
 }
 
-// Bespoke per-character framing so every hero is heroically visible inside the full-bleed 1:1 square
+// Bespoke per-character framing so every hero is heroically visible inside the dark full-bleed square
 const HERO_CROP_BY_ID: Record<string, HeroCropConfig> = {
-  // Mr. Fantastic: zoom in past black margins & bottom comic label so Reed Richards fills the square cleanly
   'participant-details': { mode: 'cover', focalX: 0.5, focalY: 0.16, zoom: 1.24 },
-  // Dr. Strange: showcase mystic arms & glowing portals symmetrically
   'event-timeline': { mode: 'cover', focalX: 0.5, focalY: 0.24, zoom: 1.1 },
-  // Spider-Man: dynamic leaping web-shoot framed cleanly in upper-center
   'assigned-volunteers': { mode: 'cover', focalX: 0.5, focalY: 0.2, zoom: 1.06 },
-  // Thor: centered cleanly on Thor's smiling portrait (crops out top-left watermark cleanly)
   'food-coupons': { mode: 'cover', focalX: 0.52, focalY: 0.26, zoom: 1.14 },
-  // Dr. Doom: pull focal down to 0.60 so Doom seated on his throne (mask, hood, armor) is prominently visible!
   'judges-panel': { mode: 'cover', focalX: 0.47, focalY: 0.6, zoom: 1.18 },
-  // Captain America: pull focal down to 0.48 so Cap's face, "A" helmet, and full star shield are clearly visible!
   'pitching-slots': { mode: 'cover', focalX: 0.5, focalY: 0.48, zoom: 1.06 },
-  // Help Desk (Avengers Group): panoramic contain-wide so EVERY Avenger from Black Widow to Hulk is 100% visible!
   'help-desk': { mode: 'contain-wide', focalX: 0.5, focalY: 0.34, zoom: 1.0 },
 };
 
@@ -84,8 +77,8 @@ function wrapText(
 }
 
 /**
- * Draws a 100% SOLID OPAQUE FULL-BLEED Avengers square photo card (ZERO pasted background color border!)
- * with custom hero cropping, seamless dark title gradient at bottom, and clean room for the on-square EXPLORE button.
+ * Draws a 100% SOLID DARK OPAQUE full-bleed Avengers square card with formal Cinzel typography,
+ * rich obsidian-black depth, and clean spacing for the on-square EXPLORE CTA.
  */
 export function drawPanelLabelCanvas(
   canvas: HTMLCanvasElement,
@@ -105,8 +98,8 @@ export function drawPanelLabelCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // Solid opaque obsidian base (100% opaque while image loads or behind panoramic fit)
-  ctx.fillStyle = '#050606';
+  // Deep solid opaque obsidian base (#040505)
+  ctx.fillStyle = '#040505';
   ctx.fillRect(0, 0, width, height);
 
   const img = heroImage ?? (spec.imageSrc ? imageCache.get(spec.imageSrc) : null);
@@ -124,38 +117,34 @@ export function drawPanelLabelCanvas(
     ctx.clip();
 
     if (crop.mode === 'contain-wide') {
-      // Wide group photo (Avengers Help Desk): fit 100% of all 6 heroes edge-to-edge horizontally!
-      // Fill atmospheric backdrop behind top/bottom using blurred/darkened image wash so zero hard black stripes appear
+      // Wide Avengers Help Desk squad: fit every single hero horizontally edge-to-edge on deep dark backdrop
       const coverScale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
       const bgW = img.naturalWidth * coverScale;
       const bgH = img.naturalHeight * coverScale;
       ctx.save();
-      ctx.filter = 'blur(18px) brightness(0.45)';
+      ctx.filter = 'blur(22px) brightness(0.26)';
       ctx.drawImage(img, (width - bgW) * 0.5, (height - bgH) * 0.5, bgW, bgH);
       ctx.restore();
 
       const drawW = width;
       const drawH = (img.naturalHeight / img.naturalWidth) * drawW;
-      // Place all 6 Avengers prominently in the upper-middle 64% of the square above the title
-      const drawY = Math.round(height * 0.35 - drawH * 0.5);
-      ctx.drawImage(img, 0, Math.max(12, drawY), drawW, drawH);
+      const drawY = Math.round(height * 0.34 - drawH * 0.5);
+      ctx.drawImage(img, 0, Math.max(16, drawY), drawW, drawH);
 
-      // Smoothly feather the top and bottom seam of the wide group frame into the atmospheric card
-      const topSeamY = Math.max(12, drawY);
-      const topFade = ctx.createLinearGradient(0, topSeamY, 0, topSeamY + 34);
-      topFade.addColorStop(0, 'rgba(5, 6, 6, 0.85)');
-      topFade.addColorStop(1, 'rgba(5, 6, 6, 0)');
+      const topSeamY = Math.max(16, drawY);
+      const topFade = ctx.createLinearGradient(0, topSeamY, 0, topSeamY + 38);
+      topFade.addColorStop(0, 'rgba(4, 5, 5, 0.92)');
+      topFade.addColorStop(1, 'rgba(4, 5, 5, 0)');
       ctx.fillStyle = topFade;
-      ctx.fillRect(0, topSeamY, width, 34);
+      ctx.fillRect(0, topSeamY, width, 38);
 
       const botSeamY = topSeamY + drawH;
-      const botFade = ctx.createLinearGradient(0, botSeamY - 44, 0, botSeamY + 12);
-      botFade.addColorStop(0, 'rgba(5, 6, 6, 0)');
-      botFade.addColorStop(1, 'rgba(5, 6, 6, 0.96)');
+      const botFade = ctx.createLinearGradient(0, botSeamY - 48, 0, botSeamY + 14);
+      botFade.addColorStop(0, 'rgba(4, 5, 5, 0)');
+      botFade.addColorStop(1, 'rgba(4, 5, 5, 0.98)');
       ctx.fillStyle = botFade;
-      ctx.fillRect(0, botSeamY - 44, width, 56);
+      ctx.fillRect(0, botSeamY - 48, width, 62);
     } else {
-      // Full-bleed edge-to-edge square cover crop with custom hero focal point & zoom
       const imgRatio = img.naturalWidth / img.naturalHeight;
       const boxRatio = width / height;
       let drawW = width;
@@ -177,25 +166,34 @@ export function drawPanelLabelCanvas(
       ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
     }
 
-    // Subtle cinematic edge vignette for high-contrast typography readability at bottom
-    const lowerStart = height * 0.52;
+    // Rich dark moody cinema grade & deep perimeter vignette so squares read unmistakably dark & authoritative
+    ctx.fillStyle = 'rgba(4, 6, 5, 0.24)';
+    ctx.fillRect(0, 0, width, height);
+
+    const topShade = ctx.createLinearGradient(0, 0, 0, height * 0.22);
+    topShade.addColorStop(0, 'rgba(4, 5, 5, 0.72)');
+    topShade.addColorStop(1, 'rgba(4, 5, 5, 0)');
+    ctx.fillStyle = topShade;
+    ctx.fillRect(0, 0, width, height * 0.22);
+
+    const lowerStart = height * 0.48;
     const lowerGrad = ctx.createLinearGradient(0, lowerStart, 0, height);
-    lowerGrad.addColorStop(0, 'rgba(5, 6, 6, 0)');
-    lowerGrad.addColorStop(0.32, 'rgba(5, 6, 6, 0.72)');
-    lowerGrad.addColorStop(0.62, 'rgba(5, 6, 6, 0.92)');
-    lowerGrad.addColorStop(1, 'rgba(5, 6, 6, 0.98)');
+    lowerGrad.addColorStop(0, 'rgba(4, 5, 5, 0)');
+    lowerGrad.addColorStop(0.28, 'rgba(4, 5, 5, 0.78)');
+    lowerGrad.addColorStop(0.56, 'rgba(4, 5, 5, 0.95)');
+    lowerGrad.addColorStop(1, 'rgba(4, 5, 5, 1.0)');
     ctx.fillStyle = lowerGrad;
     ctx.fillRect(0, lowerStart, width, height - lowerStart);
 
     ctx.restore();
   }
 
-  // Razor-thin edge frame accents directly on the photo perimeter (no outer colored card box!)
+  // Crisp architectural corner ticks directly on the dark square border
   const cornerInset = 18;
-  const tick = 38;
+  const tick = 36;
   ctx.strokeStyle = spec.accentHex || '#41D54B';
-  ctx.lineWidth = 4;
-  ctx.shadowColor = 'rgba(5, 6, 6, 0.85)';
+  ctx.lineWidth = 3.5;
+  ctx.shadowColor = 'rgba(4, 5, 5, 0.95)';
   ctx.shadowBlur = 10;
   ctx.beginPath();
   ctx.moveTo(cornerInset, cornerInset + tick);
@@ -216,30 +214,31 @@ export function drawPanelLabelCanvas(
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Bold formal serif section heading positioned cleanly above the on-square EXPLORE button
+  // Formal Cinzel uppercase heading positioned cleanly above the on-square EXPLORE button
   const padX = Math.round(width * 0.08);
   const maxTextWidth = width - padX * 2;
-  let titleFontSize = Math.round(Math.min(width * 0.11, height * 0.102));
-  ctx.font = `700 ${titleFontSize}px "Playfair Display", Georgia, serif`;
-  let titleLines = wrapText(ctx, spec.title, maxTextWidth, 2);
+  const upperTitle = spec.title.toUpperCase();
+  let titleFontSize = Math.round(Math.min(width * 0.088, height * 0.084));
+  ctx.font = `700 ${titleFontSize}px "Cinzel", Georgia, serif`;
+  let titleLines = wrapText(ctx, upperTitle, maxTextWidth, 2);
 
   while (
-    titleFontSize > 42 &&
+    titleFontSize > 34 &&
     titleLines.some((line) => ctx.measureText(line).width > maxTextWidth)
   ) {
     titleFontSize -= 4;
-    ctx.font = `700 ${titleFontSize}px "Playfair Display", Georgia, serif`;
-    titleLines = wrapText(ctx, spec.title, maxTextWidth, 2);
+    ctx.font = `700 ${titleFontSize}px "Cinzel", Georgia, serif`;
+    titleLines = wrapText(ctx, upperTitle, maxTextWidth, 2);
   }
 
-  const lineHeight = Math.round(titleFontSize * 1.12);
+  const lineHeight = Math.round(titleFontSize * 1.16);
   const blockHeight = titleLines.length * lineHeight;
   const startY = Math.round(height * 0.69 - blockHeight / 2);
 
-  // Subtle glowing accent bar above title
-  const ruleW = Math.round(width * 0.18);
+  // Subtle formal hairline accent rule above title
+  const ruleW = Math.round(width * 0.16);
   ctx.strokeStyle = spec.accentHex || '#41D54B';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
   ctx.moveTo(width / 2 - ruleW / 2, startY - 18);
   ctx.lineTo(width / 2 + ruleW / 2, startY - 18);
@@ -247,8 +246,8 @@ export function drawPanelLabelCanvas(
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillStyle = '#DBD8CC';
-  ctx.shadowColor = 'rgba(5, 6, 6, 0.98)';
+  ctx.fillStyle = '#F2F0E8';
+  ctx.shadowColor = 'rgba(4, 5, 5, 1)';
   ctx.shadowBlur = 18;
   ctx.shadowOffsetY = 3;
 
@@ -300,23 +299,27 @@ export function refreshPanelLabelTexture(
   texture.needsUpdate = true;
 }
 
-export interface HoardingSpec {
+export interface OrganiserPanelSpec {
   logoSrc: string;
-  label: string;
+  name: string;
+  subtitle: string;
   accentHex?: string;
+  aspect: number; // natural width / height ratio for each organiser panel
 }
 
 /**
- * Creates a glowing 3D architectural hoarding billboard texture displaying an official organiser logo
- * mounted along the glowing tunnel walls.
+ * Creates a 100% solid dark obsidian architectural plaque displaying an official organiser's
+ * background-removed transparent logo in its natural non-square proportion.
  */
-export function createOrganiserHoardingTexture(
-  spec: HoardingSpec,
+export function createOrganiserPanelTexture(
+  spec: OrganiserPanelSpec,
   maxAnisotropy: number
 ): { texture: CanvasTexture; canvas: HTMLCanvasElement } {
+  const baseH = 420;
+  const clampedAspect = Math.min(2.6, Math.max(1.25, spec.aspect || 1.8));
   const canvas = document.createElement('canvas');
-  canvas.width = 720;
-  canvas.height = 340;
+  canvas.width = Math.round(baseH * clampedAspect);
+  canvas.height = baseH;
 
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -331,53 +334,53 @@ export function createOrganiserHoardingTexture(
     const h = canvas.height;
     const accent = spec.accentHex || '#41D54B';
 
-    // Sleek dark obsidian hoarding board with subtle emerald rim glow
+    // 100% opaque deep obsidian dark card surface (prevents any tunnel strips bleeding through)
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#09110A');
-    grad.addColorStop(0.5, '#0D170E');
-    grad.addColorStop(1, '#050606');
+    grad.addColorStop(0, '#050806');
+    grad.addColorStop(0.5, '#09100A');
+    grad.addColorStop(1, '#040505');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle radial spotlight behind logo
-    const spot = ctx.createRadialGradient(w * 0.5, h * 0.52, 20, w * 0.5, h * 0.52, w * 0.45);
-    spot.addColorStop(0, 'rgba(65, 213, 75, 0.16)');
-    spot.addColorStop(0.6, 'rgba(7, 200, 148, 0.06)');
-    spot.addColorStop(1, 'rgba(5, 6, 6, 0)');
+    // Subtle radial spotlight illuminating the transparent organiser logo
+    const spot = ctx.createRadialGradient(w * 0.5, h * 0.5, 16, w * 0.5, h * 0.5, w * 0.48);
+    spot.addColorStop(0, 'rgba(65, 213, 75, 0.14)');
+    spot.addColorStop(0.65, 'rgba(7, 200, 148, 0.04)');
+    spot.addColorStop(1, 'rgba(4, 5, 5, 0)');
     ctx.fillStyle = spot;
     ctx.fillRect(0, 0, w, h);
 
-    // Architectural hoarding border + glowing top/bottom light strips
-    ctx.strokeStyle = 'rgba(219, 216, 204, 0.25)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(10, 10, w - 20, h - 20);
+    // Formal hairline perimeter frame + corner accents
+    ctx.strokeStyle = 'rgba(219, 216, 204, 0.24)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
 
     ctx.fillStyle = accent;
-    ctx.fillRect(10, 10, w - 20, 5);
-    ctx.fillRect(10, h - 15, w - 20, 5);
+    ctx.fillRect(12, 12, w - 24, 4);
+    ctx.fillRect(12, h - 16, w - 24, 4);
 
-    // Top small institutional hoarding eyebrow
-    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillStyle = '#71826A';
+    // Formal top kicker
+    ctx.font = '600 18px "Manrope", system-ui, sans-serif';
+    ctx.fillStyle = '#B07D37';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('OFFICIAL PARTNER · ORGANISER', w / 2, 30);
+    ctx.fillText('OFFICIAL ORGANISER', w / 2, 30);
 
-    // Crisp organiser logo centered prominently
+    // Crisp background-removed organiser logo centered cleanly with generous padding
     if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
-      const maxW = w - 120;
-      const maxH = h - 148;
+      const maxW = w - 110;
+      const maxH = h - 165;
       const scale = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
       const dw = logoImg.naturalWidth * scale;
       const dh = logoImg.naturalHeight * scale;
       ctx.drawImage(logoImg, (w - dw) / 2, 68 + (maxH - dh) / 2, dw, dh);
     }
 
-    // Bottom clean label
-    ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    // Formal bottom organiser subtitle
+    ctx.font = '600 20px "Cinzel", Georgia, serif';
     ctx.fillStyle = '#DBD8CC';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(spec.label.toUpperCase(), w / 2, h - 28);
+    ctx.fillText(spec.subtitle.toUpperCase(), w / 2, h - 28);
   };
 
   const cached = loadCachedImage(spec.logoSrc, (loadedImg) => {

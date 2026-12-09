@@ -92,6 +92,9 @@ export interface OrganiserPartner {
   subtitle: string;
   logoSrc: string;
   accentHex: string;
+  wall: 'left' | 'right' | 'top' | 'bottom';
+  panelAspect: number; // width / height natural proportion (not forced 1:1 square)
+  slotOffset: number;
 }
 
 export const ORGANISER_PARTNERS: OrganiserPartner[] = [
@@ -99,36 +102,51 @@ export const ORGANISER_PARTNERS: OrganiserPartner[] = [
     id: 'pesnext',
     name: 'PESNEXT',
     subtitle: 'Innovation & Incubation Centre',
-    logoSrc: '/assets/cutouts/org_pesnext.png',
+    logoSrc: '/assets/cutouts/org_pesnext_clean.png',
     accentHex: '#41D54B',
+    wall: 'top',
+    panelAspect: 2.35,
+    slotOffset: -0.42,
   },
   {
     id: 'inunity',
     name: 'inunity',
     subtitle: 'Innovation for Community',
-    logoSrc: '/assets/cutouts/org_inunity.png',
+    logoSrc: '/assets/cutouts/org_inunity_clean.png',
     accentHex: '#07C894',
+    wall: 'left',
+    panelAspect: 2.45,
+    slotOffset: 0.72,
   },
   {
     id: 'iic-pesce',
     name: 'IIC-PESCE',
     subtitle: "Institution's Innovation Council",
-    logoSrc: '/assets/cutouts/org_iic_pesce.png',
+    logoSrc: '/assets/cutouts/org_iic_pesce_clean.png',
     accentHex: '#B07D37',
+    wall: 'right',
+    panelAspect: 1.48,
+    slotOffset: 2.25,
   },
   {
     id: 'nain',
     name: 'NAIN · Startup Karnataka',
     subtitle: 'New Age Incubation Network',
-    logoSrc: '/assets/cutouts/org_nain.png',
-    accentHex: '#41D54B',
+    logoSrc: '/assets/cutouts/org_nain_clean.png',
+    accentHex: '#F4D35E',
+    wall: 'bottom',
+    panelAspect: 1.62,
+    slotOffset: 3.72,
   },
   {
     id: 'iiitb',
     name: 'IIIT Bangalore',
-    subtitle: 'International Institute of IT',
-    logoSrc: '/assets/cutouts/org_iiitb.png',
+    subtitle: 'International Institute of Information Technology',
+    logoSrc: '/assets/cutouts/org_iiitb_clean.png',
     accentHex: '#38A88E',
+    wall: 'top',
+    panelAspect: 2.15,
+    slotOffset: 5.28,
   },
 ];
 
